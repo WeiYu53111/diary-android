@@ -23,8 +23,12 @@ fun DiaryRecord.toDiaryItem(): DiaryItem {
 
     val createTimeFormatted = createTime?.let { time ->
         try {
-            val inputFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
-            val outputFormat = SimpleDateFormat("MM月dd日 HH:mm", Locale.CHINESE)
+            val inputFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }
+            val outputFormat = SimpleDateFormat("MM月dd日 HH:mm", Locale.CHINESE).apply {
+                timeZone = TimeZone.getDefault()
+            }
             val date = inputFormat.parse(time)
             date?.let { outputFormat.format(it) } ?: time
         } catch (e: Exception) {

@@ -14,6 +14,7 @@ import com.wy.diary.data.model.DiaryItem
 import com.wy.diary.ui.screen.DiaryDetailScreen
 import com.wy.diary.ui.theme.DiaryAndroidTheme
 import com.wy.diary.viewmodel.DiaryDetailViewModel
+import com.wy.diary.util.AnimationUtils
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 
@@ -21,6 +22,7 @@ import kotlinx.coroutines.launch
 class DiaryDetailActivity : ComponentActivity() {
     
     // 使用依赖注入获取 ViewModel
+    private val review: com.wy.diary.viewmodel.ReviewViewModel by viewModels()
     private val viewModel: DiaryDetailViewModel by viewModels()
     
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -39,7 +41,7 @@ class DiaryDetailActivity : ComponentActivity() {
         )
         
         // 从 Intent 中获取日记 ID，并加载数据
-        val diary = intent.getParcelableExtra<DiaryItem>("DIARY_RECORD")!!
+        val diary = intent.getParcelableExtra<DiaryItem>("DIARY_RECORD") ?: return finish()
         viewModel.loadDiary(diary)
         
         // 设置界面内容
@@ -48,18 +50,15 @@ class DiaryDetailActivity : ComponentActivity() {
             val uiState by viewModel.uiState.collectAsState()
             
             DiaryAndroidTheme {
-                // 直接使用 DiaryDetailScreen 并传递状态和回调
+                com.wy.diary.ui.screen.ReviewDialog(review)
                 DiaryDetailScreen(
                     uiState = uiState,
-                    onBackClick = { finish() },
-                    onEditClick = { diary ->
-                        // 跳转到编辑页面
-//                        startActivity(
-//                            intent = android.content.Intent(this, WriteActivity::class.java).apply {
-//                                putExtra("EDIT_DIARY_ID", diary.diaryId)
-//                            }
-//                        )
+                    onAdd = {
+                        startActivity(android.content.Intent(this, CreateTodoActivity::class.java)
+                            .putExtra("source_diary_id", diary.diaryId))
                     },
+                    onExtract = { review.ask(diary.diaryId) },
+                    onBackClick = { finish() },
                     onImageClick = { imageUrls, clickedIndex ->
                         // 跳转到图片预览页面
                         startActivity(
@@ -87,6 +86,7 @@ class DiaryDetailActivity : ComponentActivity() {
     // 添加自定义返回动画
     override fun finish() {
         super.finish()
-        overridePendingTransition(com.wy.diary.R.anim.slide_in_left, com.wy.diary.R.anim.slide_out_right)
+        // 详情页面关闭时使用向底部滑出的动画
+        AnimationUtils.applyActivityTransition(this, AnimationUtils.AnimationType.SLIDE_DOWN)
     }
 }

@@ -19,6 +19,7 @@ import com.wy.diary.R
 import com.wy.diary.ui.theme.DiaryAndroidTheme
 import com.wy.diary.ui.screen.LoginScreen
 import com.wy.diary.viewmodel.LoginViewModel
+import com.wy.diary.util.AnimationUtils
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 
@@ -70,15 +71,12 @@ class LoginActivity : ComponentActivity() {
         // 创建 Intent
         val intent = Intent(this, WriteActivity::class.java)
 
-        // 使用 ActivityOptions 创建转场动画
-        val options = ActivityOptions.makeCustomAnimation(
+        // 登录成功后使用缩放淡入动画，给用户更好的体验
+        AnimationUtils.startActivityWithAnimation(
             this,
-            R.anim.slide_in_right,  // 新活动进入的动画
-            R.anim.slide_out_left   // 当前活动退出的动画
+            intent,
+            AnimationUtils.AnimationType.FADE_SCALE
         )
-
-        // 使用转场动画启动活动
-        startActivity(intent, options.toBundle())
 
         // 结束当前页面，防止用户按返回键返回登录页
         finish()

@@ -2,8 +2,15 @@ package com.wy.diary.util
 
 import com.wy.diary.data.model.DiaryItem
 import com.wy.diary.data.model.DiaryRecord
-import java.text.SimpleDateFormat
-import java.util.*
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
+import java.util.Locale
+
+private val serverTime = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.ROOT)
+private val displayTime = DateTimeFormatter.ofPattern("MM月dd日 HH:mm", Locale.CHINESE)
 
 /**
  * 缓存相关扩展函数
@@ -23,15 +30,9 @@ fun DiaryRecord.toDiaryItem(): DiaryItem {
 
     val createTimeFormatted = createTime?.let { time ->
         try {
-            val inputFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).apply {
-                timeZone = TimeZone.getTimeZone("UTC")
-            }
-            val outputFormat = SimpleDateFormat("MM月dd日 HH:mm", Locale.CHINESE).apply {
-                timeZone = TimeZone.getDefault()
-            }
-            val date = inputFormat.parse(time)
-            date?.let { outputFormat.format(it) } ?: time
-        } catch (e: Exception) {
+            LocalDateTime.parse(time, serverTime).atOffset(ZoneOffset.UTC)
+                .atZoneSameInstant(ZoneId.systemDefault()).format(displayTime)
+        } catch (_: DateTimeParseException) {
             time
         }
     } ?: ""

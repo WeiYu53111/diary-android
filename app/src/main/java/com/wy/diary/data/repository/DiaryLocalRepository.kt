@@ -56,7 +56,8 @@ class DiaryLocalRepository @Inject constructor(
             records = records,
             totalCount = totalCount,
             totalPages = totalPages,
-            hasNext = hasNext
+            hasNext = hasNext,
+            fromCache = true
         )
     }
 
@@ -79,13 +80,10 @@ class DiaryLocalRepository @Inject constructor(
     /**
      * 批量缓存日记
      */
-    suspend fun cacheDiaries(records: List<DiaryRecord>) {
+    suspend fun cacheDiaries(records: List<DiaryRecord>, replace: Boolean = false) {
         Log.d(TAG, "批量缓存日记: ${records.size} 条")
         val entities = records.map { it.toDiaryEntity() }
-        diaryDao.insertDiaries(entities)
-        
-        // 更新缓存元数据，记录总缓存数量
-        val totalCount = diaryDao.getDiaryCount()
+        val totalCount = diaryDao.storePage(entities, replace)
         updateCacheMetadata(totalCount)
     }
 

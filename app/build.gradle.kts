@@ -77,6 +77,8 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
+        // 启用Java 8+ API desugaring支持java.time
+        isCoreLibraryDesugaringEnabled = true
     }
     buildFeatures {
         compose = true
@@ -163,6 +165,8 @@ dependencies {
     // ==== 日期时间处理 ====
     // Hutool核心库 - 中国农历计算等工具
     implementation("cn.hutool:hutool-core:5.8.15")
+    // Java 8+ API desugaring 支持 java.time
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.4")
     
     // ==== Jetpack Compose扩展 ====
     // 最新版Activity-Compose集成

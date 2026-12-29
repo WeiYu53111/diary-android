@@ -14,6 +14,7 @@ import com.wy.diary.data.remote.getDataSafely
 import com.wy.diary.data.remote.getErrorMessage
 import com.wy.diary.data.remote.isApiCallSuccess
 import com.wy.diary.util.FileUtils
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -165,46 +166,32 @@ class DiaryRepositoryHttpImpl @Inject constructor(
                     hasNext = false
                 )
 
-                // 处理记录中的图片URL
-                val processedRecords = originalData.records?.map { record ->
-                    // 复制原始记录，但处理图片URLs
-                    record.copy(
-                        imageUrls = record.imageUrls?.map { imageUrl ->
-                            processImageUrl(imageUrl)
-                        }
-                    )
-                } ?: emptyList()
-
-                // 创建处理后的数据对象
-                val processedData = originalData.copy(
-                    records = processedRecords
-                )
-
-                Log.d("DiaryRepository", "成功获取日记列表: ${processedData.records.size} 条记录")
-                Result.success(processedData)
+                Result.success(resolveImages(originalData))
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            Log.e("DiaryRepository", "获取日记列表异常", e)
             Result.failure(e)
         }
     }
 
-    /**
-     * 处理图片URL - 将相对路径转换为完整的URL
-     */
-    /**
-     * 处理图片URL (添加需要的前缀和token)
-     */
-    suspend fun processImageUrl(imageUrl: String): String {
-        return if (!imageUrl.startsWith("http://") && !imageUrl.startsWith("https://")) {
-            val openid = appRepository.getToken()
-            val processedUrl =
-                "${RetrofitClient.BASE_URL}${RetrofitClient.IMAGE_API_PREFX}?id=${openid}&file=${imageUrl}"
-            processedUrl
-        } else {
-            imageUrl
+    /** 一页只读取一次用户信息，已解析的地址直接复用。 */
+    internal suspend fun resolveImages(data: DiaryListPagedData): DiaryListPagedData {
+        var prefix: String? = null
+        val rows = data.records.orEmpty().map { row ->
+            val urls = row.imageUrls
+            if (urls.isNullOrEmpty() || urls.all { it.isAbsoluteImage() }) row
+            else {
+                if (prefix == null) {
+                    prefix = "${RetrofitClient.BASE_URL}${RetrofitClient.IMAGE_API_PREFX}?id=${appRepository.getToken()}&file="
+                }
+                row.copy(imageUrls = urls.map { if (it.isAbsoluteImage()) it else "$prefix$it" })
+            }
         }
+        return data.copy(records = rows)
     }
+
+    private fun String.isAbsoluteImage() = startsWith("http://") || startsWith("https://")
 
     /**
      * 获取当前日期信息
@@ -290,7 +277,7 @@ class DiaryRepositoryHttpImpl @Inject constructor(
      */
     override suspend fun deleteDiary(diaryId: String,createTime:String): Result<Boolean> {
         Log.d("DiaryRepository", "正在删除日记: ID=$diaryId")
-        val createYear = createTime.replace("-","").substring(0,4)
+        val createYear = createTime.take(4)
 
 
         val requestData = DeleteDiaryRequest(diaryId = diaryId, createYear = createYear)

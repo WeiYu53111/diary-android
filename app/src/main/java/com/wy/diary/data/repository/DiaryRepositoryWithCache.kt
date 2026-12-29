@@ -7,14 +7,14 @@ import com.wy.diary.data.cache.HybridImageCacheManager
 import com.wy.diary.data.cache.PreloadPriority
 import com.wy.diary.data.model.DiaryListPagedData
 import com.wy.diary.data.model.DiaryRequest
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.CancellationException
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
  * 带缓存功能的日记Repository实现
- * 采用 Cache-First 策略，优先从缓存读取，缓存为空时从网络获取
+ * 优先请求服务端，网络不可用时按页读取有效缓存
  */
 @Singleton
 class DiaryRepositoryWithCache @Inject constructor(
@@ -63,63 +63,25 @@ class DiaryRepositoryWithCache @Inject constructor(
         }
     }
 
-    /**
-     * 获取日记列表 - 简化的缓存策略
-     * 主要从网络获取数据，缓存作为备用方案
-     */
     override suspend fun getDiaryList(pageIndex: Int, pageSize: Int): Result<DiaryListPagedData> {
-        Log.d(TAG, "获取日记列表: 页码=$pageIndex, 每页数量=$pageSize")
-
-        return try {
-            // 1. 优先从网络获取数据
-            Log.d(TAG, "从网络获取数据")
-            val networkResult = networkRepository.getDiaryList(pageIndex, pageSize)
-            
-            if (networkResult.isSuccess) {
-                val networkData = networkResult.getOrNull()
-                if (networkData != null && networkData.records.isNotEmpty()) {
-                    // 2. 缓存网络数据（仅第一页时清空缓存）
-                    Log.d(TAG, "缓存网络数据: ${networkData.records.size} 条")
-                    if (pageIndex == 1) {
-                        localRepository.clearAllCache()
-                    }
-                    localRepository.cacheDiaries(networkData.records)
-                    
-                    // 3. 处理并预加载图片
-                    val processedData = processImagesInDiaryData(networkData)
-                    return Result.success(processedData)
-                }
-                return networkResult
-            } else {
-                // 4. 网络请求失败，尝试返回缓存数据
-                Log.d(TAG, "网络失败，尝试使用缓存数据")
-                if (localRepository.hasCachedData() && 
-                    localRepository.isCacheValid() &&
-                    localRepository.hasDataForPage(pageIndex, pageSize)) {
-                    
-                    Log.d(TAG, "使用缓存数据作为备用")
-                    val cachedData = localRepository.getDiariesPaged(pageIndex, pageSize)
-                    val processedData = processImagesInDiaryData(cachedData)
-                    return Result.success(processedData)
-                } else {
-                    Log.e(TAG, "网络失败且无可用缓存数据")
-                    return networkResult
-                }
+        val network = networkRepository.getDiaryList(pageIndex, pageSize)
+        val page = network.getOrNull()
+        if (page != null) {
+            try {
+                localRepository.cacheDiaries(page.records, replace = pageIndex == 1)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                Log.w(TAG, "缓存写入失败，继续展示网络数据", e)
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "获取日记列表异常", e)
-            // 异常情况下尝试返回缓存数据
-            if (localRepository.hasCachedData() && localRepository.hasDataForPage(pageIndex, pageSize)) {
-                Log.d(TAG, "异常情况下使用缓存数据")
-                val cachedData = localRepository.getDiariesPaged(pageIndex, pageSize)
-                val processedData = processImagesInDiaryData(cachedData)
-                return Result.success(processedData)
-            } else {
-                return Result.failure(e)
-            }
+            return network
         }
+        // 仅网络不可达时读请求的页，避免认证失败后展示旧账号内容。
+        if (network.exceptionOrNull() !is IOException || !localRepository.isCacheValid()) return network
+        val cached = localRepository.getDiariesPaged(pageIndex, pageSize)
+        return if (cached.records.isEmpty()) network
+            else Result.success(networkRepository.resolveImages(cached))
     }
-
 
     /**
      * 删除日记 - 先删除网络数据，成功后删除缓存
@@ -130,9 +92,12 @@ class DiaryRepositoryWithCache @Inject constructor(
         return try {
             val result = networkRepository.deleteDiary(diaryId, createTime)
             
-            if (result.isSuccess) {
-                Log.d(TAG, "网络删除成功，删除本地缓存")
-                localRepository.deleteCachedDiary(diaryId)
+            if (result.getOrNull() == true) {
+                try {
+                    localRepository.deleteCachedDiary(diaryId)
+                } catch (e: Exception) {
+                    Log.w(TAG, "本地缓存删除失败", e)
+                }
             }
             
             result
@@ -142,40 +107,10 @@ class DiaryRepositoryWithCache @Inject constructor(
         }
     }
 
-    /**
-     * 获取缓存的日记列表Flow - 用于实时更新UI
-     */
-    fun getCachedDiariesFlow() = localRepository.getAllDiariesFlow()
-
-    /**
-     * 强制刷新缓存
-     */
-    suspend fun refreshCache(pageSize: Int = 20): Result<Unit> {
-        Log.d(TAG, "强制刷新缓存")
-        
-        return try {
-            // 清空现有缓存
-            localRepository.clearAllCache()
-            
-            // 获取第一页数据
-            val result = networkRepository.getDiaryList(1, pageSize)
-            
-            if (result.isSuccess) {
-                val data = result.getOrNull()
-                if (data != null && data.records.isNotEmpty()) {
-                    localRepository.cacheDiaries(data.records)
-                    Log.d(TAG, "缓存刷新成功")
-                }
-                Result.success(Unit)
-            } else {
-                Log.e(TAG, "缓存刷新失败")
-                Result.failure(Exception("刷新缓存失败"))
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "缓存刷新异常", e)
-            Result.failure(e)
+    suspend fun refreshCache(pageSize: Int = 20): Result<Unit> =
+        networkRepository.getDiaryList(1, pageSize).map { data ->
+            localRepository.cacheDiaries(data.records, replace = true)
         }
-    }
 
     /**
      * 后台异步刷新缓存
@@ -205,41 +140,6 @@ class DiaryRepositoryWithCache @Inject constructor(
             isValid = localRepository.isCacheValid(),
             lastUpdateTime = localRepository.getLastUpdateTime()
         )
-    }
-
-    /**
-     * 处理日记数据中的图片 - 转换URL并预加载
-     */
-    private suspend fun processImagesInDiaryData(data: DiaryListPagedData): DiaryListPagedData {
-        try {
-            val processedRecords = data.records.map { record ->
-                // 处理图片URL
-                val processedImageUrls = if (!record.imageUrls.isNullOrEmpty()) {
-                    imageCacheManager.processImageUrls(record.imageUrls)
-                } else {
-                    record.imageUrls
-                }
-
-                record.copy(imageUrls = processedImageUrls)
-            }
-
-            // 收集所有图片URL进行预加载
-            val allImageUrls = processedRecords.flatMap { it.imageUrls ?: emptyList() }
-            if (allImageUrls.isNotEmpty()) {
-                Log.d(TAG, "开始预加载 ${allImageUrls.size} 张图片")
-                // 异步预加载，不阻塞主流程
-                try {
-                    // 这里需要Context，我们稍后在Application或ViewModel中处理
-                } catch (e: Exception) {
-                    Log.w(TAG, "图片预加载失败", e)
-                }
-            }
-
-            return data.copy(records = processedRecords)
-        } catch (e: Exception) {
-            Log.e(TAG, "处理图片数据失败", e)
-            return data
-        }
     }
 
     /**

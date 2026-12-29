@@ -68,6 +68,16 @@
         <activity
             android:name="com.wy.diary.activity.DiaryDetailActivity"
             android:exported="false" />
+        <activity
+            android:name="com.wy.diary.activity.TodoActivity"
+            android:exported="false"
+            android:label="待办事项"
+            android:theme="@style/Theme.DiaryAndroid" />
+        <activity
+            android:name="com.wy.diary.activity.CreateTodoActivity"
+            android:exported="false"
+            android:label="创建待办"
+            android:theme="@style/Theme.DiaryAndroid" />
     </application>
 
 </manifest>

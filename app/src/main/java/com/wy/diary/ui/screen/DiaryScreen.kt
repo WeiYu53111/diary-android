@@ -2,7 +2,6 @@ package com.wy.diary.ui.screen
 
 import android.net.Uri
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
@@ -10,7 +9,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -18,312 +17,232 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.hutool.core.date.ChineseDate
 import coil.compose.AsyncImage
-import com.wy.diary.components.CustomTabBar
+import com.wy.diary.components.DiaryNavigation
 import com.wy.diary.data.model.DiaryUiState
 import com.wy.diary.data.model.SavingStep
 import com.wy.diary.ui.theme.DiaryAndroidTheme
 
-import java.text.SimpleDateFormat
-import java.util.*
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 @Composable
 fun DiaryScreen(
     uiState: DiaryUiState,
-    photos: List<Uri>,
-    editorContent: String,
-    address: String,
     onAddPhotoClick: () -> Unit,
     onRemovePhoto: (Uri) -> Unit,
     onEditorContentChange: (String) -> Unit,
     onAddressChange: (String) -> Unit,
     onSaveClick: () -> Unit,
-    onNavigateToHistory: () -> Unit
+    onNavigateToHistory: () -> Unit,
+    onNavigateToTodo: () -> Unit
 ) {
-    var pageIndex by remember { mutableStateOf(0) }
+    JournalTheme { dark ->
+        val colors = MaterialTheme.colorScheme
+        var editingLocation by rememberSaveable { mutableStateOf(false) }
+        var ruled by rememberSaveable { mutableStateOf(true) }
+        val location = uiState.address.takeUnless { it == "未选择地址" }.orEmpty()
+        val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        val canSave = !uiState.isSaving && (uiState.editorContent.isNotBlank() || uiState.photos.isNotEmpty())
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        // 主界面内容
-        Scaffold(bottomBar = {
-            CustomTabBar(
-                activeIndex = pageIndex, 
-                onTabSelected = { newIndex ->
-                    pageIndex = newIndex
-                },
-                onHistoryClick = onNavigateToHistory
-            )
-        }) { innerPadding ->
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-            ) {
-                Header()
-                MainContent(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    photos = photos,
-                    editorContent = editorContent,
-                    address = address,
-                    onAddPhotoClick = onAddPhotoClick,
-                    onRemovePhoto = onRemovePhoto,
-                    onEditorContentChange = onEditorContentChange,
-                    onAddressChange = onAddressChange,
-                    isSaving = uiState.isSaving,
-                    saveError = uiState.error,
-                    onSaveClick = onSaveClick
-                )
+        Scaffold(
+            containerColor = colors.surface,
+            contentColor = colors.onSurface,
+            bottomBar = {
+                if (!keyboard) {
+                    DiaryNavigation("write", onTodo = onNavigateToTodo, onHistory = onNavigateToHistory)
+                }
             }
-        }
-        
-        // 保存进度覆盖层
-        if (uiState.isSaving) {
-            SavingOverlay(
-                step = uiState.savingStep,
-                progress = uiState.saveProgress
-            )
-        }
-    }
-}
-
-@Composable
-fun Header() {
-    val calendar = Calendar.getInstance()
-    
-    // 使用Hutool创建农历日期
-    val chineseDate = remember { 
-        val date = calendar.time
-        ChineseDate(date)
-    }
-    
-    val lunarMonth = remember { chineseDate.chineseMonthName }
-    val lunarDay = remember { chineseDate.chineseDay }
-
-    val dateFormat = SimpleDateFormat("yyyy年MM月dd日", Locale.getDefault())
-    val weekDayFormat = SimpleDateFormat("EEEE", Locale.CHINESE)
-
-    val date = dateFormat.format(calendar.time)
-    val weekday = weekDayFormat.format(calendar.time)
-
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        color = Color.Black,
-        shadowElevation = 4.dp
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(15.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = date, style = MaterialTheme.typography.bodyLarge, color = Color.White
-            )
-            Text(
-                text = weekday, style = MaterialTheme.typography.bodyLarge, color = Color.White
-            )
-            Text(
-                text = "农历 $lunarMonth$lunarDay",
-                style = MaterialTheme.typography.bodyMedium,
-                color = Color.White
-            )
-        }
-    }
-}
-
-@Composable
-fun MainContent(
-    modifier: Modifier = Modifier,
-    photos: List<Uri>,
-    editorContent: String,
-    address: String,
-    onAddPhotoClick: () -> Unit,
-    onRemovePhoto: (Uri) -> Unit,
-    onEditorContentChange: (String) -> Unit,
-    onAddressChange: (String) -> Unit,
-    isSaving: Boolean,
-    saveError: String?,
-    onSaveClick: () -> Unit
-) {
-    var isBold by remember { mutableStateOf(false) }
-    var isItalic by remember { mutableStateOf(false) }
-    var isUnderlined by remember { mutableStateOf(false) }
-
-    Column(
-        modifier = modifier.padding(16.dp)
-    ) {
-        // 编辑器部分
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            shape = RoundedCornerShape(8.dp)
-        ) {
-            TextField(
-                value = editorContent,
-                onValueChange = onEditorContentChange,
-                modifier = Modifier
-                    .fillMaxSize(),
-                textStyle = TextStyle(
-                    fontSize = 16.sp,
-                    fontWeight = if (isBold) FontWeight.Bold else FontWeight.Normal,
-                    fontStyle = if (isItalic) FontStyle.Italic else FontStyle.Normal,
-                    textDecoration = if (isUnderlined) TextDecoration.Underline else TextDecoration.None
-                ),
-                placeholder = {
-                    Text("记录今天的心情...")
-                },
-                colors = TextFieldDefaults.colors(
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    unfocusedIndicatorColor = Color.Transparent,
-                    focusedIndicatorColor = Color.Transparent
-                )
-            )
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // 照片区域
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 8.dp)
-        ) {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) { insets ->
+            BoxWithConstraints(
+                Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding(),
+                contentAlignment = Alignment.TopCenter
             ) {
-                // 显示已添加的图片
-                items(photos) { photoUri ->
-                    Box(
-                        modifier = Modifier
-                            .size(80.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .border(width = 1.dp, color = Color.Gray, shape = RoundedCornerShape(8.dp))
+                val compact = keyboard || maxHeight < 400.dp
+                Column(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 22.dp, end = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // 使用AsyncImage加载图片
-                        AsyncImage(
-                            model = photoUri,
-                            contentDescription = "选择的照片",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
+                        Icon(Icons.Outlined.AutoStories, null, tint = colors.primary, modifier = Modifier.size(23.dp))
+                        Spacer(Modifier.width(9.dp))
+                        Text("今日日记", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.weight(1f))
+                        IconToggleButton(checked = ruled, onCheckedChange = { ruled = it }) {
+                            Icon(if (ruled) Icons.Outlined.Subject else Icons.Outlined.CropSquare,
+                                if (ruled) "隐藏横线" else "显示横线")
+                        }
+                        Button(
+                            onClick = onSaveClick, enabled = canSave,
+                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                disabledContainerColor = colors.primaryContainer,
+                                disabledContentColor = colors.onSurfaceVariant
+                            )
+                        ) { Text("保存") }
+                    }
+                    if (!compact) DateLandscape(dark)
+                    Column(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 24.dp)) {
+                        JournalEditor(
+                            text = uiState.editorContent, onChange = onEditorContentChange,
+                            readOnly = uiState.isSaving, ruled = ruled,
+                            modifier = Modifier.fillMaxWidth().weight(1f)
                         )
-
-                        // 删除按钮
-                        Box(
-                            modifier = Modifier
-                                .size(24.dp)
-                                .align(Alignment.TopEnd)
-                                .padding(4.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.6f))
-                                .clickable { onRemovePhoto(photoUri) },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "删除",
-                                tint = Color.White,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
+                        if (uiState.photos.isNotEmpty() && !compact) PhotoStrip(uiState.photos, onRemovePhoto)
                     }
-                }
-
-                // 添加图片按钮
-                item {
-                    Box(
-                        modifier = Modifier
-                            .size(80.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .border(
-                                width = 1.dp, color = Color.Gray, shape = RoundedCornerShape(8.dp)
-                            )
-                            .clickable { onAddPhotoClick() },
-                        contentAlignment = Alignment.Center
+                    HorizontalDivider(color = colors.onSurface.copy(alpha = .11f))
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = if (compact) 0.dp else 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Add,
-                                contentDescription = "添加照片",
-                                tint = Color.Gray
-                            )
-                            Text(
-                                text = "添加照片",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color.Gray
-                            )
+                        TextButton(onClick = onAddPhotoClick) {
+                            Icon(Icons.Outlined.Image, null, Modifier.size(21.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (uiState.photos.isEmpty()) "照片" else "照片 ${uiState.photos.size}")
                         }
+                        Box(Modifier.weight(1f)) {
+                            TextButton(onClick = { editingLocation = true }) {
+                                Icon(Icons.Outlined.LocationOn, null, Modifier.size(21.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(location.ifBlank { "地点" }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        Text("${uiState.editorContent.length} 字", Modifier.padding(end = 10.dp),
+                            style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
                     }
                 }
             }
         }
+        if (editingLocation) LocationDialog(location, onAddressChange) { editingLocation = false }
+        if (uiState.isSaving) SavingOverlay(uiState.savingStep, uiState.saveProgress)
+    }
+}
 
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // 地址选择
-        Row(modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(4.dp))
-            .clickable { /* 打开地址选择器 */ }
-            .padding(8.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = Icons.Default.LocationOn,
-                contentDescription = "位置",
-                tint = MaterialTheme.colorScheme.primary
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = "选择的地址: $address", style = MaterialTheme.typography.bodyMedium
-            )
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // 提交按钮
-        Button(
-            onClick = onSaveClick,
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(0.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = Color.Black
-            ),
-            enabled = !isSaving
-        ) {
-            if (isSaving) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
-                    color = Color.White,
-                    strokeWidth = 2.dp
-                )
-                Spacer(modifier = Modifier.width(8.dp))
+@Composable
+private fun JournalEditor(
+    text: String, onChange: (String) -> Unit, readOnly: Boolean, ruled: Boolean, modifier: Modifier
+) {
+    val colors = MaterialTheme.colorScheme
+    val style = MaterialTheme.typography.bodyLarge.copy(
+        color = colors.onSurface, fontSize = 17.sp, lineHeight = 36.sp,
+        lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None)
+    )
+    BasicTextField(
+        value = text, onValueChange = onChange, readOnly = readOnly,
+        textStyle = style, cursorBrush = SolidColor(colors.primary),
+        modifier = modifier.drawBehind {
+            if (ruled) {
+                val step = style.lineHeight.toPx()
+                var y = step
+                while (y <= size.height) {
+                    drawLine(colors.primary.copy(alpha = .16f), Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
+                    y += step
+                }
             }
-            Text(if (isSaving) "保存中..." else "提交保存")
+        },
+        decorationBox = { field ->
+            Box(Modifier.fillMaxSize()) {
+                if (text.isEmpty()) Text("写下今天，哪怕只有一句。", style = style, color = colors.onSurfaceVariant)
+                field()
+            }
         }
-        
-        // 如果有错误，显示错误消息
-        saveError?.let {
-            Text(
-                text = it,
-                color = Color.Red,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(top = 4.dp)
+    )
+}
+
+@Composable
+private fun LocationDialog(location: String, onAddressChange: (String) -> Unit, dismiss: () -> Unit) {
+    var draft by rememberSaveable { mutableStateOf(location) }
+    AlertDialog(
+        onDismissRequest = { dismiss() },
+        title = { Text("记录地点") },
+        text = {
+            OutlinedTextField(
+                value = draft, onValueChange = { draft = it }, singleLine = true,
+                label = { Text("地点") }, placeholder = { Text("例如，湖边的咖啡馆") },
+                trailingIcon = {
+                    if (draft.isNotEmpty()) IconButton(onClick = { draft = "" }) {
+                        Icon(Icons.Outlined.Clear, "清空地点")
+                    }
+                }
             )
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onAddressChange(draft.trim().ifBlank { "未选择地址" })
+                dismiss()
+            }) { Text("确定") }
+        },
+        dismissButton = { TextButton(onClick = { dismiss() }) { Text("取消") } }
+    )
+}
+
+@Composable
+private fun DateLandscape(dark: Boolean) {
+    val today by produceState(LocalDate.now()) {
+        while (true) {
+            val now = java.time.ZonedDateTime.now()
+            value = now.toLocalDate()
+            val midnight = value.plusDays(1).atStartOfDay(now.zone)
+            kotlinx.coroutines.delay(java.time.Duration.between(now, midnight).toMillis().coerceAtLeast(1))
+        }
+    }
+    val lunar = remember(today) { ChineseDate(java.util.Date()) }
+    val weekday = today.format(DateTimeFormatter.ofPattern("EEEE", Locale.CHINESE))
+    val colors = MaterialTheme.colorScheme
+    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+        JournalLandscape(Modifier.fillMaxWidth().height(if (maxWidth < 360.dp) 126.dp else 154.dp), colors.surface, dark)
+        Column(Modifier.padding(start = 24.dp, top = 8.dp, bottom = 12.dp)) {
+            Text("${today.year} 年 ${today.monthValue} 月", color = colors.primary,
+                style = MaterialTheme.typography.labelLarge, letterSpacing = 1.sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("%02d".format(Locale.ROOT, today.dayOfMonth), fontSize = 54.sp,
+                    lineHeight = 58.sp, fontFamily = FontFamily.Serif, letterSpacing = (-2).sp)
+                Spacer(Modifier.width(13.dp))
+                Column {
+                    Text(weekday, style = MaterialTheme.typography.titleSmall)
+                    Text("农历 ${lunar.chineseMonthName}${lunar.chineseDay}",
+                        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhotoStrip(photos: List<Uri>, onRemove: (Uri) -> Unit) {
+    LazyRow(
+        contentPadding = PaddingValues(top = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        items(photos) { uri ->
+            Box(Modifier.size(76.dp).clip(MaterialTheme.shapes.medium)) {
+                AsyncImage(
+                    model = uri, contentDescription = "已选照片",
+                    contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()
+                )
+                IconButton(onClick = { onRemove(uri) }, modifier = Modifier.align(Alignment.TopEnd)) {
+                    Icon(Icons.Default.Close, "移除照片", tint = Color.White,
+                        modifier = Modifier.background(Color.Black.copy(alpha = 0.6f), CircleShape)
+                            .padding(4.dp).size(16.dp))
+                }
+            }
         }
     }
 }
@@ -397,21 +316,26 @@ fun SavingOverlay(
     }
 }
 
-@Preview(showBackground = true)
+@Preview(name = "浅色信纸", showBackground = true)
 @Composable
-fun DiaryScreenPreview() {
-    DiaryAndroidTheme {
+fun DiaryScreenPreview() = JournalPreview(dark = false)
+
+@Preview(name = "夜间信纸", showBackground = true, widthDp = 320, heightDp = 640)
+@Composable
+fun DiaryNightPreview() = JournalPreview(dark = true)
+
+@Composable
+private fun JournalPreview(dark: Boolean) {
+    DiaryAndroidTheme(darkTheme = dark, dynamicColor = false) {
         DiaryScreen(
-            uiState = DiaryUiState(),
-            photos = emptyList(),
-            editorContent = "今天的心情很好...",
-            address = "北京市海淀区",
+            uiState = DiaryUiState(editorContent = "傍晚沿着湖边走了一圈。\n风停下来的时候，水面上又多了一座山。", address = "北京市海淀区"),
             onAddPhotoClick = {},
             onRemovePhoto = {},
             onEditorContentChange = {},
             onAddressChange = {},
             onSaveClick = {},
-            onNavigateToHistory = {}
+            onNavigateToHistory = {},
+            onNavigateToTodo = {}
         )
     }
 }

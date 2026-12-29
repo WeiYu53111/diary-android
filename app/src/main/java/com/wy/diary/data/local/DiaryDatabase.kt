@@ -13,9 +13,14 @@ import android.content.Context
         DiaryEntity::class, 
         CacheMetadataEntity::class,
         ImageCacheEntity::class,
-        ImagePreloadTaskEntity::class
+        ImagePreloadTaskEntity::class,
+        // 待办列表相关实体
+        TodoEntity::class,
+        TodoCacheMetadataEntity::class,
+        PendingTodoOperation::class,
+        TodoStatisticsCacheEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class DiaryDatabase : RoomDatabase() {
@@ -23,6 +28,12 @@ abstract class DiaryDatabase : RoomDatabase() {
     abstract fun cacheMetadataDao(): CacheMetadataDao
     abstract fun imageCacheDao(): ImageCacheDao
     abstract fun imagePreloadTaskDao(): ImagePreloadTaskDao
+
+    // 待办列表相关DAO
+    abstract fun todoDao(): TodoDao
+    abstract fun todoCacheMetadataDao(): TodoCacheMetadataDao
+    abstract fun pendingTodoOperationDao(): PendingTodoOperationDao
+    abstract fun todoStatisticsCacheDao(): TodoStatisticsCacheDao
 
     companion object {
         private const val DATABASE_NAME = "diary_database"

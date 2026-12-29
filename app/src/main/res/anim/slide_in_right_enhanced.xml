@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<set xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shareInterpolator="false"
+    android:fillAfter="true">
+
+    <!-- 从右侧滑入的动画，带有缓动和轻微的缩放效果 -->
+    <translate
+        android:fromXDelta="100%"
+        android:toXDelta="0%"
+        android:fromYDelta="0%"
+        android:toYDelta="0%"
+        android:duration="400"
+        android:interpolator="@android:anim/decelerate_interpolator" />
+
+    <!-- 轻微的缩放效果，增加层次感 -->
+    <scale
+        android:fromXScale="0.95"
+        android:toXScale="1.0"
+        android:fromYScale="0.95"
+        android:toYScale="1.0"
+        android:pivotX="50%"
+        android:pivotY="50%"
+        android:duration="400"
+        android:interpolator="@android:anim/decelerate_interpolator" />
+
+    <!-- 透明度渐入效果 -->
+    <alpha
+        android:fromAlpha="0.7"
+        android:toAlpha="1.0"
+        android:duration="300"
+        android:interpolator="@android:anim/accelerate_decelerate_interpolator" />
+</set>

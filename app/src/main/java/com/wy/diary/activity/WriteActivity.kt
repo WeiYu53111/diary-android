@@ -22,6 +22,9 @@ import com.wy.diary.viewmodel.DiaryViewModel
 import com.wy.diary.viewmodel.LoginViewModel
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
+import com.wy.diary.util.AnimationUtils
+import com.wy.diary.util.startActivityWithSlideAnimation
+import com.wy.diary.util.finishWithAnimation
 
 @AndroidEntryPoint
 class WriteActivity : ComponentActivity() {
@@ -52,15 +55,9 @@ class WriteActivity : ComponentActivity() {
         setContent {
             DiaryAndroidTheme {
                 val uiState by diaryViewModel.uiState.collectAsState()
-                val photos by diaryViewModel.photos.collectAsState()
-                val editorContent by diaryViewModel.editorContent.collectAsState()
-                val address by diaryViewModel.address.collectAsState()
-                
+
                 DiaryScreen(
                     uiState = uiState,
-                    photos = photos,
-                    editorContent = editorContent,
-                    address = address,
                     onAddPhotoClick = { openPhotoPicker() },
                     onRemovePhoto = { diaryViewModel.removePhoto(it) },
                     onEditorContentChange = { diaryViewModel.updateEditorContent(it) },
@@ -69,7 +66,8 @@ class WriteActivity : ComponentActivity() {
                         // 保存日记
                         diaryViewModel.saveDiary(this@WriteActivity)
                     },
-                    onNavigateToHistory = { navigateToHistoryPage() }
+                    onNavigateToHistory = { navigateToHistoryPage() },
+                    onNavigateToTodo = { navigateToTodoPage() }
                 )
             }
         }
@@ -83,7 +81,7 @@ class WriteActivity : ComponentActivity() {
                 }
                 
                 state.error?.let { error ->
-                    Toast.makeText(this@WriteActivity, error, Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@WriteActivity, error.displayError(), Toast.LENGTH_LONG).show()
                     diaryViewModel.clearError() // 清除错误信息
                 }
             }
@@ -99,14 +97,29 @@ class WriteActivity : ComponentActivity() {
     // 添加导航到历史页面的方法
     private fun navigateToHistoryPage() {
         val intent = Intent(this, DiaryHistoryActivity::class.java)
-        startActivity(intent)
-        // 应用自定义过渡动画
-        overridePendingTransition(R.anim.slide_in_right, R.anim.slide_out_left)
+        // 使用增强的滑动动画，从左到右表示平级切换
+        AnimationUtils.startActivityWithAnimation(
+            this,
+            intent,
+            AnimationUtils.AnimationType.SLIDE_RIGHT_TO_LEFT
+        )
+    }
+
+    // 添加导航到待办列表页面的方法
+    private fun navigateToTodoPage() {
+        val intent = Intent(this, TodoActivity::class.java)
+        // 使用增强的滑动动画，从右到左表示平级切换
+        AnimationUtils.startActivityWithAnimation(
+            this,
+            intent,
+            AnimationUtils.AnimationType.SLIDE_RIGHT_TO_LEFT
+        )
     }
 
     // 重写back按钮方法添加动画
     override fun onBackPressed() {
         super.onBackPressed()
-        overridePendingTransition(R.anim.slide_in_left, R.anim.slide_out_right)
+        // 返回时使用向左滑出的增强动画
+        AnimationUtils.applyActivityTransition(this, AnimationUtils.AnimationType.SLIDE_LEFT_TO_RIGHT)
     }
 }

@@ -32,6 +32,8 @@ class DataBackupActivity : ComponentActivity() {
     // 使用 Hilt 注入 ViewModel
     private val viewModel: DataBackupViewModel by viewModels()
     
+    private val restore: com.wy.diary.viewmodel.RestoreViewModel by viewModels()
+
     // 添加文件创建启动器
     private lateinit var createDocumentLauncher: ActivityResultLauncher<String>
     private var pendingTaskId: String? = null
@@ -69,6 +71,9 @@ class DataBackupActivity : ComponentActivity() {
         setContent {
             DiaryAndroidTheme {
                 DataBackupScreen(
+                    restoreContent = {
+                        com.wy.diary.ui.screen.RestorePanel(restore) { setResult(RESULT_OK) }
+                    },
                     backupState = viewModel.backupState,
                     backupFiles = viewModel.backupFiles,
                     onNavigateBack = { finish() },

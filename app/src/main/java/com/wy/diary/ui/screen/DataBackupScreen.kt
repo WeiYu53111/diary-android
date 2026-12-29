@@ -43,6 +43,7 @@ fun DataBackupScreen(
     startBackupFun: ()-> Unit,
     downloadBackupFileFun: (taskId: String)-> Unit,
     deleteBackupFileFun:(fieldId:String)-> Unit,
+    restoreContent: @Composable () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -54,7 +55,7 @@ fun DataBackupScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("数据备份") },
+                title = { Text("数据备份与恢复") },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(Icons.Default.ArrowBack, contentDescription = "返回")
@@ -65,6 +66,7 @@ fun DataBackupScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { paddingValues ->
         DataBackupContent(
+            restoreContent = restoreContent,
             backupStateFlow = backupState,
             downloadedFiles = backupFiles,// 传递文件列表
             onBackupClick = {
@@ -99,7 +101,8 @@ fun DataBackupContent(
     onDownloadClick: (String) -> Unit,
     onRetryClick: () -> Unit,
     onDeleteFileClick: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    restoreContent: @Composable () -> Unit = {}
 ) {
     // 收集状态流的值
     val backupState by backupStateFlow.collectAsState()
@@ -114,6 +117,7 @@ fun DataBackupContent(
         // 顶部边距
         item { Spacer(modifier = Modifier.height(16.dp)) }
         
+        item { restoreContent() }
         // 备份状态显示部分
         item {
             Box(

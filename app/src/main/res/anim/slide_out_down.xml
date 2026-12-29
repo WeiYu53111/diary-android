@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<set xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shareInterpolator="false">
+
+    <!-- 向底部滑出的动画 -->
+    <translate
+        android:fromXDelta="0%"
+        android:toXDelta="0%"
+        android:fromYDelta="0%"
+        android:toYDelta="100%"
+        android:duration="350"
+        android:interpolator="@android:anim/accelerate_interpolator" />
+
+    <!-- 轻微的透明度变化 -->
+    <alpha
+        android:fromAlpha="1.0"
+        android:toAlpha="0.8"
+        android:duration="250"
+        android:interpolator="@android:anim/accelerate_decelerate_interpolator" />
+</set>

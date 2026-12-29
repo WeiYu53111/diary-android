@@ -16,6 +16,7 @@ import com.wy.diary.data.model.DiaryRecord
 import com.wy.diary.ui.screen.DiaryHistoryScreen
 import com.wy.diary.ui.theme.DiaryAndroidTheme
 import com.wy.diary.viewmodel.DiaryHistoryViewModelWithCache
+import com.wy.diary.util.AnimationUtils
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 
@@ -39,7 +40,8 @@ class DiaryHistoryActivity : ComponentActivity() {
                     onDeleteClick = { diary -> viewModel.deleteDiary(diary) },
                     onImageClick = { imageUrls, clickedIndex -> navigateToImagePreview(imageUrls, clickedIndex) },
                     onWriteClick = { navigateToWriteDiary() },
-                    onBackupClick = { navigateToDataBackup() }
+                    onBackupClick = { navigateToDataBackup() },
+                    onNavigateToTodo = { navigateToTodoPage() }
                 )
             }
         }
@@ -48,7 +50,7 @@ class DiaryHistoryActivity : ComponentActivity() {
         lifecycleScope.launch {
             viewModel.uiState.collect { state ->
                 state.errorMessage?.let { message ->
-                    Toast.makeText(this@DiaryHistoryActivity, message, Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@DiaryHistoryActivity, message.displayError(), Toast.LENGTH_SHORT).show()
                     viewModel.clearError() // 清除错误消息
                 }
             }
@@ -59,7 +61,12 @@ class DiaryHistoryActivity : ComponentActivity() {
         val intent = Intent(this, DiaryDetailActivity::class.java).apply {
             putExtra("DIARY_RECORD", diary)
         }
-        startActivity(intent)
+        // 详情页面使用从底部滑入的动画
+        AnimationUtils.startActivityWithAnimation(
+            this,
+            intent,
+            AnimationUtils.AnimationType.SLIDE_UP
+        )
     }
     
     private fun navigateToImagePreview(imageUrls: List<String>, clickedIndex: Int) {
@@ -72,17 +79,36 @@ class DiaryHistoryActivity : ComponentActivity() {
     
     private fun navigateToWriteDiary() {
         val intent = Intent(this, WriteActivity::class.java)
-        startActivity(intent)
+        // 主标签页切换，向左滑动
+        AnimationUtils.startActivityWithAnimation(
+            this,
+            intent,
+            AnimationUtils.AnimationType.SLIDE_LEFT_TO_RIGHT
+        )
     }
     
+    private val backupLauncher = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) { if (it.resultCode == RESULT_OK) viewModel.refreshData() }
+
     private fun navigateToDataBackup() {
-        val intent = Intent(this, DataBackupActivity::class.java)
-        startActivity(intent)
+        backupLauncher.launch(Intent(this, DataBackupActivity::class.java))
+    }
+
+    private fun navigateToTodoPage() {
+        val intent = Intent(this, TodoActivity::class.java)
+        // 主标签页切换，向左滑动
+        AnimationUtils.startActivityWithAnimation(
+            this,
+            intent,
+            AnimationUtils.AnimationType.SLIDE_LEFT_TO_RIGHT
+        )
     }
 
     // 重写 finish() 方法以添加返回动画
     override fun finish() {
         super.finish()
-        overridePendingTransition(R.anim.slide_in_left, R.anim.slide_out_right)
+        // 返回时使用增强的左滑动画
+        AnimationUtils.applyActivityTransition(this, AnimationUtils.AnimationType.SLIDE_LEFT_TO_RIGHT)
     }
 }

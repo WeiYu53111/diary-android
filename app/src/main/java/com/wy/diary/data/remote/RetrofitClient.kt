@@ -3,7 +3,6 @@ package com.wy.diary.data.remote
 import android.util.Log
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
-import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import com.wy.diary.BuildConfig
@@ -13,17 +12,11 @@ object RetrofitClient {
     val BASE_URL = BuildConfig.API_BASE_URL
     const val IMAGE_API_PREFX = "/api/images/view"
     
-    // 创建日志拦截器
-    private val loggingInterceptor = HttpLoggingInterceptor().apply {
-        level = HttpLoggingInterceptor.Level.BODY
-    }
-
-    // 创建一个拦截器，专门用于确认请求是否发送
     private val confirmationInterceptor = Interceptor { chain ->
         val request = chain.request()
-        Log.d("NetworkConfirmation", "发送请求: ${request.url}")
+        if (BuildConfig.DEBUG) Log.d("NetworkConfirmation", "${request.method} ${request.url.encodedPath}")
         val response = chain.proceed(request)
-        Log.d("NetworkConfirmation", "收到响应: ${response.code}")
+        if (BuildConfig.DEBUG) Log.d("NetworkConfirmation", "收到响应: ${response.code}")
         response
     }       
     
@@ -35,7 +28,6 @@ object RetrofitClient {
             .readTimeout(5, TimeUnit.MINUTES)     // 读取超时
             .writeTimeout(5, TimeUnit.MINUTES)    // 写入超时
             .addInterceptor(confirmationInterceptor)
-            .addInterceptor(loggingInterceptor)
             .build()
     }
     

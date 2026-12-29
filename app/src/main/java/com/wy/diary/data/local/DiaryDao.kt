@@ -18,7 +18,7 @@ interface DiaryDao {
     /**
      * 分页获取日记
      */
-    @Query("SELECT * FROM diary_entries WHERE isDeleted = 0 ORDER BY createTime DESC LIMIT :limit OFFSET :offset")
+    @Query("SELECT * FROM diary_entries WHERE isDeleted = 0 ORDER BY logTime DESC, createTime DESC, diaryId DESC LIMIT :limit OFFSET :offset")
     suspend fun getDiariesPaged(limit: Int, offset: Int): List<DiaryEntity>
     
     /**
@@ -38,6 +38,13 @@ interface DiaryDao {
      */
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertDiaries(diaries: List<DiaryEntity>)
+
+    @Transaction
+    suspend fun storePage(rows: List<DiaryEntity>, replace: Boolean): Int {
+        if (replace) clearAllDiaries()
+        if (rows.isNotEmpty()) insertDiaries(rows)
+        return getDiaryCount()
+    }
     
     /**
      * 软删除日记

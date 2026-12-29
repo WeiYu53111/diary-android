@@ -38,7 +38,8 @@ data class DiaryListPagedData(
     @SerializedName("records") val records: List<DiaryRecord>,
     @SerializedName("totalCount") val totalCount: Int,
     @SerializedName("totalPages") val totalPages: Int,
-    @SerializedName("hasNext") val hasNext: Boolean
+    @SerializedName("hasNext") val hasNext: Boolean,
+    @Transient val fromCache: Boolean = false
 )
 
 data class DiaryRecord(
@@ -65,6 +66,10 @@ data class BackupStartResponse(
 data class DiaryHistoryUIState(
     val isLoading: Boolean = false,
     val diaryItems: List<DiaryItem> = emptyList(),
+    val totalCount: Int = 0,
+    val fromCache: Boolean = false,
+    val loadFailed: Boolean = false,
+    val retryRefresh: Boolean = false,
     val userInfo: UserInfo = UserInfo(0, "注册于 2025-05-13"),
     val hasMoreData: Boolean = false,
     val isRefreshing: Boolean = false,

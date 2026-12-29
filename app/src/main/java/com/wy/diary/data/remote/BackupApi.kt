@@ -29,5 +29,28 @@ interface BackupApi {
      */
     @GET("api/backup/complete/{taskId}")
     suspend fun reportDownloadComplete(@Path("taskId") taskId: String): Response<ApiResponse<Boolean>>
-    
+
+    @retrofit2.http.Multipart
+    @POST("api/restore/preview")
+    suspend fun preview(@retrofit2.http.Part files: List<okhttp3.MultipartBody.Part>): ApiResponse<RestorePreview>
+
+    @POST("api/restore/preview?server=true")
+    suspend fun latest(): ApiResponse<RestorePreview>
+
+    @POST("api/restore/{id}/confirm")
+    suspend fun confirm(@Path("id") id: String, @retrofit2.http.Body keys: Set<String>): ApiResponse<RestoreResult>
+
+    @retrofit2.http.DELETE("api/restore/{id}")
+    suspend fun discardPreview(@Path("id") id: String): ApiResponse<Boolean>
+
+    @GET("api/restore/history")
+    suspend fun restores(): ApiResponse<List<RestoreResult>>
+}
+
+data class RestorePreview(val taskId: String, val rows: List<RestoreRow>)
+data class RestoreResult(val taskId: String, val restored: Int, val photos: Int, val missing: Int, val finishedAt: String)
+data class RestoreRow(val key: String, val day: String, val summary: String, val kind: String,
+                      val photos: Int, val missing: Int) {
+    val recommended get() = kind == "NEW" || kind == "REPAIR"
+    val asCopy get() = kind == "DELETED" || kind == "CONFLICT"
 }

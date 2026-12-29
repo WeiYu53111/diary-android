@@ -43,15 +43,17 @@ data class CacheMetadataEntity(
  * 类型转换器 - Room数据库需要
  */
 class Converters {
+    private val gson = Gson()
+    private val listType = object : TypeToken<List<String>>() {}.type
+
     @TypeConverter
     fun fromStringList(value: List<String>?): String? {
-        return if (value == null) null else Gson().toJson(value)
+        return if (value == null) null else gson.toJson(value)
     }
 
     @TypeConverter
     fun toStringList(value: String?): List<String>? {
         if (value == null) return null
-        val listType = object : TypeToken<List<String>>() {}.type
-        return Gson().fromJson(value, listType)
+        return gson.fromJson(value, listType)
     }
 }

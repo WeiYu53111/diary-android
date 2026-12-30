@@ -22,6 +22,15 @@ data class JournalPhoto(val owner: String, val name: String, val diary: String, 
 
 @Dao
 interface JournalDao {
+    @Query("SELECT * FROM JournalDraft WHERE owner=:owner AND slot LIKE 'zip:%'")
+    fun extraDrafts(owner: String): Flow<List<JournalDraft>>
+
+    @Query("""SELECT EXISTS(SELECT 1 FROM JournalEntry WHERE owner=:owner)
+        OR EXISTS(SELECT 1 FROM JournalDraft WHERE owner=:owner)
+        OR EXISTS(SELECT 1 FROM JournalDeletion WHERE owner=:owner)
+        OR EXISTS(SELECT 1 FROM LocalTodo WHERE owner=:owner)""")
+    suspend fun hasData(owner: String): Boolean
+
     @Query("""SELECT id, operation, problem, 0 AS todo, day AS label FROM JournalEntry
         WHERE owner=:owner AND operation IS NOT NULL AND problem IS NOT NULL
         UNION ALL SELECT id, operation, problem, 1, substr(search,1,40) FROM LocalTodo

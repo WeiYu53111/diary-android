@@ -26,6 +26,7 @@ import kotlinx.coroutines.launch
 @AndroidEntryPoint
 class LoginActivity : ComponentActivity() {
     
+    private val syncViewModel: com.wy.diary.viewmodel.SyncViewModel by viewModels()
     private val viewModel: LoginViewModel by viewModels()
     
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -48,6 +49,7 @@ class LoginActivity : ComponentActivity() {
                     
                     LoginScreen(
                         uiState = uiState,
+                        importButton = { com.wy.diary.ui.screen.ArchiveButton(syncViewModel) },
                         onLoginClick = { viewModel.performWeChatLogin() },
                         onTermsClick = { viewModel.openTermsOfService() },
                         onPrivacyClick = { viewModel.openPrivacyPolicy() }

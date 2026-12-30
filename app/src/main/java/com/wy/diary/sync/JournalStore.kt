@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.datastore.preferences.core.*
 import com.wy.diary.util.userDataStore
 import android.net.Uri
-import androidx.room.Room
 import androidx.room.withTransaction
 import com.google.gson.Gson
 import com.wy.diary.data.model.*
@@ -29,9 +28,8 @@ class JournalStore @Inject constructor(
     @ApplicationContext val context: Context,
     private val app: AppRepository
 ) {
-    val database by lazy {
-        Room.databaseBuilder(context,AppDatabase::class.java,"journal-v1.db").addMigrations(MIGRATION_1_2).build()
-    }
+    val protection = ProtectedDatabase(context)
+    val database get() = protection.database
     val dao get() = database.journal()
     val gson = Gson()
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -48,6 +46,21 @@ class JournalStore @Inject constructor(
     fun key(token: String) = accountKey(RetrofitClient.BASE_URL,token)
     suspend fun owner() = key(token())
     suspend fun verify(owner: String) { check(owner == owner()) { "账号已切换" } }
+
+    suspend fun importTarget(): Pair<String,Boolean> {
+        if (app.getLoginStatus()) return owner() to false
+        return key(offlineKey()) to true
+    }
+
+    private fun offlineKey() = com.wy.diary.BuildConfig.DEV_OPEN_ID.ifBlank { "local-only" }
+
+    suspend fun openImportedSpace() {
+        context.userDataStore.edit {
+            check(it[booleanPreferencesKey("login")] != true) { "账号已变化，请重新选择文件" }
+            it[stringPreferencesKey("user_token")] = offlineKey()
+            it[booleanPreferencesKey("login")] = true
+        }
+    }
 
     val media = MediaRepository(this)
 
@@ -73,7 +86,8 @@ class JournalStore @Inject constructor(
         check(record.imageUrls.orEmpty().all { media.file(owner,it).isFile }) { "照片文件缺失" }
         database.withTransaction {
             val prior = dao.find(owner,record.diaryId)
-            if (slot.isNotEmpty()) check(prior != null) { "日记已删除" }
+            if (slot.startsWith(EXTRA_DRAFT)) check(prior == null) { "日记已变化，请重新打开" }
+            else if (slot.isNotEmpty()) check(prior != null) { "日记已删除" }
             val row = prior ?: JournalEntry(owner,record.diaryId,record.logTime!!,record.createTime!!,"")
             dao.put(row.copy(body = gson.toJson(record), operation = UUID.randomUUID().toString(), problem = null))
             dao.discard(owner,slot)

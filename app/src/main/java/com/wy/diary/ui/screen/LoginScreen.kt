@@ -30,7 +30,8 @@ fun LoginScreen(
     uiState: LoginUiState,
     onLoginClick: () -> Unit,
     onTermsClick: () -> Unit,
-    onPrivacyClick: () -> Unit
+    onPrivacyClick: () -> Unit,
+    importButton: @Composable () -> Unit = {}
 ) {
     val context = LocalContext.current
     
@@ -133,6 +134,8 @@ fun LoginScreen(
             
             Spacer(modifier = Modifier.height(16.dp))
             
+            importButton()
+
             // 使用条款和隐私政策
             Row(
                 modifier = Modifier.fillMaxWidth(),

@@ -51,6 +51,12 @@ class TodoSyncHandler @Inject constructor(private val store: JournalStore) {
         for (id in dao.pending(owner)) {
             while (true) {
                 verify()
+                val current = dao.find(owner,id) ?: break
+                if (isConflict(current.problem)) break
+                if (current.operation?.startsWith(IMPORT_PREFIX) == true) {
+                    store.reconcileTodo(owner,current,api)
+                    continue
+                }
                 val write = freeze(owner,id) ?: break
                 val change = try { api.todo(id,write).required() }
                 catch (e: HttpException) {

@@ -15,6 +15,8 @@ import com.wy.diary.sync.JournalSync
 class BackupRepository @Inject constructor(
     private val api: BackupApi,
     private val sync: JournalSync,
+    private val snapshots: com.wy.diary.sync.LocalSnapshots,
+    private val store: com.wy.diary.sync.JournalStore,
     @ApplicationContext private val context: Context
 ) {
     suspend fun getBackupStatus() = api.getBackupStatus()
@@ -22,8 +24,12 @@ class BackupRepository @Inject constructor(
     suspend fun reportDownloadComplete(taskId: String) = api.reportDownloadComplete(taskId)
     suspend fun discardPreview(id: String) = api.discardPreview(id)
     suspend fun restores() = api.restores().required()
-    suspend fun confirm(taskId: String,selected: Set<String>) =
-        api.confirm(taskId,selected).required().also { sync.request() }
+    suspend fun confirm(taskId: String,selected: Set<String>): RestoreResult {
+        val owner = store.owner()
+        snapshots.save(owner,"历史恢复前保护")
+        store.verify(owner)
+        return api.confirm(taskId,selected).required().also { sync.request() }
+    }
 
     suspend fun preview(uris: List<Uri>): RestorePreview {
         check(uris.size <= 10) { "一次最多选择 10 个文件" }

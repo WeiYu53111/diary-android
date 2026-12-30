@@ -9,6 +9,7 @@ import javax.inject.Inject
 @HiltAndroidApp
 class DiaryApplication : Application() {
     
+    @Inject lateinit var snapshots: com.wy.diary.sync.LocalSnapshots
     @Inject lateinit var journalSync: com.wy.diary.sync.JournalSync
 
     override fun onCreate() {
@@ -17,6 +18,7 @@ class DiaryApplication : Application() {
         // 初始化Coil图片加载器
         Coil.setImageLoader(ImageLoaderFactory.getInstance(this))
         
+        snapshots.schedule()
         journalSync.periodic()
         journalSync.monitor()
     }

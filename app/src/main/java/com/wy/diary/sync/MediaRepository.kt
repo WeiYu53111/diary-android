@@ -21,7 +21,7 @@ class MediaRepository(private val store: JournalStore) {
         return File(context.noBackupFilesDir, "journal/$owner/$name")
     }
 
-    fun persist(input: InputStream, dest: File) {
+    fun persist(input: InputStream, dest: File,expectedHash: String? = null) {
         input.use { source ->
             val parent = checkNotNull(dest.parentFile)
             parent.mkdirs()
@@ -40,6 +40,8 @@ class MediaRepository(private val store: JournalStore) {
                     check(total > 0)
                     stream.fd.sync()
                 }
+                if (expectedHash != null && part.sha256() != expectedHash)
+                    throw java.io.IOException("照片校验失败，已保留原件")
                 check(part.renameTo(dest))
             } finally { part.delete() }
         }
@@ -66,26 +68,28 @@ class MediaRepository(private val store: JournalStore) {
 
     private fun digest(owner: String,name: String): MediaDigest {
         val file = file(owner,name)
-        val sha = java.security.MessageDigest.getInstance("SHA-256")
-        file.inputStream().buffered().use { input ->
-            val buffer = ByteArray(65536)
-            while (true) {
-                val n = input.read(buffer)
-                if (n < 0) break
-                sha.update(buffer,0,n)
-            }
+        return MediaDigest(owner,name,file.length(),file.lastModified(),file.sha256())
+    }
+
+    suspend fun receive(photo: JournalPhoto,source: InputStream) {
+        val dest = file(photo.owner,photo.name)
+        val expected = dao.digest(photo.owner,photo.name)?.hash
+        persist(source,dest,expected)
+        val actual = digest(photo.owner,photo.name)
+        store.database.withTransaction {
+            if (dao.photo(photo.owner,photo.name) != photo) return@withTransaction
+            dao.put(actual)
+            dao.put(photo.copy(downloaded = true))
         }
-        return MediaDigest(owner,name,file.length(),file.lastModified(),
-            sha.digest().joinToString("") { "%02x".format(it) })
     }
 
     suspend fun remember(owner: String,name: String) = dao.put(digest(owner,name))
 
-    suspend fun intact(owner: String,name: String): Boolean {
+    suspend fun intact(owner: String,name: String,force: Boolean = false): Boolean {
         val file = file(owner,name)
         if (!file.isFile || file.length() == 0L) return false
         val saved = dao.digest(owner,name)
-        if (saved?.size == file.length() && saved.modified == file.lastModified()) return true
+        if (!force && saved?.size == file.length() && saved.modified == file.lastModified()) return true
         val actual = digest(owner,name)
         if (saved != null && saved.hash != actual.hash) return false
         dao.put(actual)

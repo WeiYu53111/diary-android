@@ -21,6 +21,13 @@ import java.util.Date
 @Composable
 fun SyncHost(vm: SyncViewModel,content: @Composable (() -> Unit) -> Unit) {
     var visible by rememberSaveable { mutableStateOf(false) }
+    var local by rememberSaveable { mutableStateOf(false) }
+    val damaged by vm.damaged.collectAsState()
+    val restored by vm.restored.collectAsState()
+    if (local || damaged || restored) {
+        LocalBackupScreen(vm,damaged,restored) { local = false }
+        return
+    }
     if (!visible) {
         content { visible = true }
         return
@@ -78,7 +85,17 @@ fun SyncHost(vm: SyncViewModel,content: @Composable (() -> Unit) -> Unit) {
                                 Text("仅使用非计费网络",Modifier.weight(1f))
                                 Switch(network,vm::network)
                             }
-                            Button(vm::retry,Modifier.fillMaxWidth(),enabled = !data.status.busy) { Text("立即同步") }
+                            var confirmSync by remember(data.owner) { mutableStateOf(false) }
+                            if (vm.paused(data.owner)) {
+                                Button({ confirmSync = true },Modifier.fillMaxWidth()) { Text("启用服务器同步") }
+                                if (confirmSync) AlertDialog(
+                                    onDismissRequest = { confirmSync = false },
+                                    title = { Text("启用服务器同步？") },
+                                    text = { Text("将与本应用配置的服务器账号核对记录，并上传本机新增内容和照片。请确认目标账号和服务器无误。") },
+                                    confirmButton = { TextButton({ confirmSync = false; vm.resume(data.owner) }) { Text("启用") } },
+                                    dismissButton = { TextButton({ confirmSync = false }) { Text("取消") } })
+                            } else Button(vm::retry,Modifier.fillMaxWidth(),enabled = !data.status.busy) { Text("立即同步") }
+                            OutlinedButton({ local = true },Modifier.fillMaxWidth()) { Text("本机备份与恢复") }
                         }
                         state.message?.let { item { Text(it,color = colors.primary) } }
                         item {

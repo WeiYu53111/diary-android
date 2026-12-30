@@ -44,6 +44,8 @@ class SyncCenter @Inject constructor(private val store: JournalStore,private val
     private val dao get() = store.dao
     val wifi get() = sync.wifiOnly
     fun wifiOnly(value: Boolean) = sync.wifi(value)
+    fun paused(owner: String) = sync.isPaused(owner)
+    fun resume(owner: String) = sync.resume(owner)
     fun refresh() = sync.request(reconnected = true)
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -133,7 +135,7 @@ class SyncCenter @Inject constructor(private val store: JournalStore,private val
                 val id = uuid()
                 val local = store.parse(row.body)
                 val names = local.imageUrls.orEmpty().map { name ->
-                    check(store.media.intact(owner,name)) { "原图缺失或损坏，未替换本机内容" }
+                    check(store.media.intact(owner,name,force = true)) { "原图缺失或损坏，未替换本机内容" }
                     val source = store.media.file(owner,name)
                     val next = "${name.take(4)}_${id}_${uuid()}.${source.extension}"
                     val target = store.media.file(owner,next)

@@ -12,13 +12,110 @@ import javax.inject.Inject
 data class ReviewState(val busy: Boolean = false,val comparison: Comparison? = null,val message: String? = null)
 
 @HiltViewModel
-class SyncViewModel @Inject constructor(private val center: SyncCenter) : ViewModel() {
+class SyncViewModel @Inject constructor(private val center: SyncCenter, private val backups: LocalSnapshots,
+    private val importer: ArchiveImport) : ViewModel() {
+    val preview = MutableStateFlow<ImportPreview?>(null)
+    val importing = MutableStateFlow(false)
+    val importError = MutableStateFlow<String?>(null)
+    val imported = MutableStateFlow(false)
+
+    fun cancelImport() {
+        importError.value = null
+        val prior = preview.value ?: return
+        preview.value = null
+        viewModelScope.launch(Dispatchers.IO) { prior.discard() }
+    }
+
+    fun chooseArchive(uri: android.net.Uri) = transfer {
+        preview.value = importer.preview(uri)
+    }
+
+    fun confirmArchive(replace: Boolean) = transfer {
+        val selected = checkNotNull(preview.value)
+        importer.apply(selected,replace)
+        imported.value = true
+        cancelImport()
+    }
+
+    private fun transfer(action: suspend () -> Unit) {
+        if (importing.value || backupBusy.value) return
+        importing.value = true
+        viewModelScope.launch {
+            try { action() }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                cancelImport()
+                importError.value = when {
+                    e is java.util.zip.ZipException -> "无法读取 ZIP，请检查文件是否完整或已加密"
+                    e is java.io.IOException -> "无法读写备份，请检查文件权限和可用空间"
+                    e.message?.firstOrNull()?.let { it in '一'..'龥' } == true -> e.message
+                    else -> "备份内容损坏或格式不兼容，请重新选择本机导出的 ZIP"
+                }
+            } finally { importing.value = false }
+        }
+    }
+
+    override fun onCleared() {
+        preview.value?.discard()
+        super.onCleared()
+    }
+
+    val autoBackupFailure = backups.failedOwner
+    val damaged = backups.damaged
+    val owner = backups.accounts.stateIn(viewModelScope,SharingStarted.Eagerly,"")
+    val snapshotList = combine(owner,backups.changes) { account,_ ->
+        if (account.isEmpty()) emptyList() else backups.list(account)
+    }.stateIn(viewModelScope,SharingStarted.WhileSubscribed(0,0),emptyList())
+    val backupBusy = MutableStateFlow(false)
+    val backupMessage = MutableStateFlow("")
+    val restored = MutableStateFlow(false)
+
+    private fun local(action: suspend (String) -> String) {
+        if (backupBusy.value || owner.value.isEmpty()) return
+        val account = owner.value
+        backupBusy.value = true
+        backupMessage.value = ""
+        viewModelScope.launch {
+            try {
+                val message = action(account)
+                if (owner.value == account) backupMessage.value = message
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                backupMessage.value = if (e is IllegalStateException && e.message?.firstOrNull()?.let { it in '一'..'龥' } == true)
+                    e.message.orEmpty() else "操作未完成，请检查可用空间、备份文件及权限"
+            } finally { backupBusy.value = false }
+        }
+    }
+
+    fun saveSnapshot() = local {
+        val result = checkNotNull(backups.save(it))
+        if (result.missing == 0) "本机备份已校验" else "已备份文字，缺少 ${result.missing} 张原图"
+    }
+
+    fun restoreSnapshot(info: LocalSnapshot?) = local {
+        backups.restore(it,info)
+        restored.value = true
+        "本机数据已恢复"
+    }
+
+    fun exportSnapshot(info: LocalSnapshot,uri: android.net.Uri) = local {
+        backups.export(info,uri)
+        "快照已导出，请妥善保管"
+    }
+
     val panel = center.panel.catch { emit(null) }.stateIn(viewModelScope,SharingStarted.WhileSubscribed(0,0),null)
     val wifi = center.wifi
     val review = MutableStateFlow(ReviewState())
     private var work: Job? = null
 
     fun network(value: Boolean) = center.wifiOnly(value)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val drafts = owner.flatMapLatest { account ->
+        if (account.isEmpty() || damaged.value) flowOf(emptyList()) else backups.extraDrafts(account)
+    }.catch { emit(emptyList()) }.stateIn(viewModelScope,SharingStarted.WhileSubscribed(0,0),emptyList())
+
+    fun paused(account: String) = center.paused(account)
+    fun resume(account: String) { if (account == owner.value) center.resume(account) }
     fun retry() = center.refresh()
     fun clear() {
         work?.cancel()

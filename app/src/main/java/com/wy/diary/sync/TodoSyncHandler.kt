@@ -47,7 +47,8 @@ class TodoSyncHandler @Inject constructor(private val store: JournalStore) {
         }
     }
 
-    suspend fun run(owner: String,api: JournalApi,verify: suspend () -> Unit) {
+    suspend fun run(owner: String,api: JournalApi,verify: suspend () -> Unit): Boolean {
+        var deletionCancelled = false
         for (id in dao.pending(owner)) {
             while (true) {
                 verify()
@@ -66,14 +67,20 @@ class TodoSyncHandler @Inject constructor(private val store: JournalStore) {
                         400,413 -> "待办上传失败，请检查内容"
                         else -> throw e
                     }
+                    // 单条删除冲突不能重置整个账号的游标，否则断网会使未拉回的待办消失。
+                    val latest = if (write.deleted && e.code() == 409) {
+                        verify()
+                        api.currentTodo(id).required().also { check(it.clientId == id) }
+                    } else null
                     db.withTransaction {
                         val row = dao.find(owner,id) ?: return@withTransaction
-                        // 删除冲突时重新展示本机内容，避免隐藏一条永远无法确认的删除。
-                        if (write.deleted && row.operation == write.operation && e.code() == 409) {
-                            // 上次拉取可能跳过了正在删除的记录，重新拉取以恢复服务端最新状态。
-                            store.dao.put(JournalCursor("todo:$owner","",0))
-                            dao.put(row.copy(deleted = false,operation = null,sending = null,
-                                problem = "待办版本冲突，已取消删除"))
+                        if (latest != null && row.operation == write.operation) {
+                            val restored = latest.local(owner)
+                            if (restored == null) dao.remove(owner,id)
+                            else {
+                                dao.put(restored)
+                                deletionCancelled = true
+                            }
                         } else dao.put(row.copy(problem = problem, sending = null))
                     }
                     break
@@ -106,5 +113,6 @@ class TodoSyncHandler @Inject constructor(private val store: JournalStore) {
                 store.dao.put(JournalCursor(key,page.epoch,seq))
             }
         } while (page.more)
+        return deletionCancelled
     }
 }

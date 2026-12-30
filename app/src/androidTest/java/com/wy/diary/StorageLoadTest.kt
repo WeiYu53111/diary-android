@@ -7,6 +7,7 @@ import androidx.room.withTransaction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.wy.diary.sync.*
+import com.wy.diary.data.model.TodoItem
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -25,12 +26,20 @@ class StorageLoadTest {
         try {
             val owner = "fixture"
             val dao = db.journal()
+            val today = "2026-12-30"
+            val startDay = java.time.LocalDate.of(2017,1,1)
             val body = "测试内容".repeat(100)
             db.withTransaction {
                 repeat(10_000) { index ->
                     val id = index.toString().padStart(5,'0')
-                    dao.put(JournalEntry(owner,id,"2026-01-01",id,body))
+                    val day = startDay.plusDays(index * 365L / 1000).toString()
+                    dao.put(JournalEntry(owner,id,day,id,body))
                     repeat(3) { dao.put(JournalPhoto(owner,"2026_${id}_$it.jpg",id,true)) }
+                }
+                repeat(5_000) { index ->
+                    val item = TodoItem("todo-$index","任务 $index",createTime = "",updateTime = "",
+                        plannedDate = if (index % 2 == 0) today else "2026-12-31")
+                    db.todos().put(LocalTodo.from(owner,item))
                 }
                 dao.put(JournalDraft(owner,"","keep"))
                 dao.put(JournalEntry("second","00000","2026-01-01","00000","private"))
@@ -62,7 +71,15 @@ class StorageLoadTest {
                 last = batch.lastOrNull()?.photo?.name ?: last
             } while (batch.size == 256)
             assertEquals(30000,photos)
-            Log.i("StorageLoad","first20Ms=$elapsed photoIndexMs=${SystemClock.elapsedRealtime()-scan}")
+            val photoMs = SystemClock.elapsedRealtime() - scan
+            val todoStart = SystemClock.elapsedRealtime()
+            val todos = db.todos()
+            assertEquals(20,todos.page(owner,"TODAY",today,false,"",20).first().size)
+            assertEquals(2500,todos.count(owner,"TODAY",today,false,"").first())
+            assertEquals(5000,todos.count(owner,"ALL",today,false,"").first())
+            assertEquals(1,todos.count(owner,"ALL",today,false,"任务 4999").first())
+            val todoMs = SystemClock.elapsedRealtime() - todoStart
+            Log.i("StorageLoad","first20Ms=$elapsed photoIndexMs=$photoMs todoQueriesMs=$todoMs")
         } finally {
             db.close()
             context.deleteDatabase(name)

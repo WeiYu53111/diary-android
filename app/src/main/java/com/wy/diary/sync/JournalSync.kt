@@ -148,25 +148,24 @@ class JournalSync @Inject constructor(private val store: JournalStore, private v
         request()
     }
 
-    private suspend fun deleteRemote(row: JournalDeletion,api: JournalApi): Boolean {
-        verifyNetwork(row.owner)
-        val conflict = try {
+    internal suspend fun deleteRemote(row: JournalDeletion,api: JournalApi,verify: suspend () -> Unit): Boolean {
+        verify()
+        val latest = try {
             check(api.delete(row.id,row.base).required())
-            false
+            null
         } catch (e: HttpException) {
             if (e.code() != 409) throw e
-            true
+            // 排队删除期间增量游标可能已经越过该记录。单独读取，失败时保留删除队列。
+            verify()
+            api.currentDiary(row.id).required().also { check(it.body.diaryId == row.id) }
         }
         store.database.withTransaction {
-            if (conflict) {
-                val record = store.parse(row.body)
-                dao.put(JournalEntry(row.owner,row.id,record.logTime.orEmpty(),record.createTime.orEmpty(),
-                    row.body,row.base,problem = "版本冲突，已取消删除"))
-            } else dao.removePhotos(row.owner,row.id)
+            dao.removePhotos(row.owner,row.id)
+            if (latest != null && !latest.deleted) store.insertRemote(row.owner,latest)
             dao.clear(row)
         }
-        if (!conflict) store.media.release(row.owner,store.parse(row.body).imageUrls.orEmpty())
-        return conflict
+        store.media.release(row.owner,store.parse(row.body).imageUrls.orEmpty())
+        return latest != null && !latest.deleted
     }
 
     private suspend fun verifyNetwork(owner: String) {
@@ -296,18 +295,19 @@ class JournalSync @Inject constructor(private val store: JournalStore, private v
         val api = api(token)
         var blocked = false
         var deletionConflict = false
+        var todoDeletionConflict = false
         status.value = JournalStatus(owner,"正在同步",true)
         try {
             var journalFailure: Exception? = null
             try {
                 for (row in dao.deletions(owner)) {
-                    if (deleteRemote(row,api)) deletionConflict = true
+                    if (deleteRemote(row,api) { verifyNetwork(owner) }) deletionConflict = true
                 }
                 blocked = uploadAndPull(owner,api)
             } catch (e: CancellationException) { throw e }
               catch (e: Exception) { journalFailure = e }
             try {
-                todos.run(owner,api) { verifyNetwork(owner) }
+                todoDeletionConflict = todos.run(owner,api) { verifyNetwork(owner) }
             } catch (e: CancellationException) { throw e }
               catch (e: Exception) { if (journalFailure == null) journalFailure = e }
             store.media.checkMedia(owner)
@@ -318,11 +318,13 @@ class JournalSync @Inject constructor(private val store: JournalStore, private v
                 preferences.edit().putLong("success-$owner",System.currentTimeMillis()).apply()
             }
             status.value = JournalStatus(owner,when {
+                todoDeletionConflict && deletionConflict -> "其他设备已修改日记和待办，已取消删除"
+                todoDeletionConflict -> "其他设备已修改待办，已取消删除"
                 deletionConflict -> "其他设备已修改日记，已取消删除"
                 blocked -> "有日记未同步，点击查看"
                 missing -> "部分照片暂不可用"
                 else -> ""
-            }, shared = false)
+            }, shared = todoDeletionConflict)
             missing
         } catch (e: CancellationException) {
             status.value = JournalStatus(owner,"等待同步")

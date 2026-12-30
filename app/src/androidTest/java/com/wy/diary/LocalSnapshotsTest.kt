@@ -1,6 +1,13 @@
 package com.wy.diary
 
 import android.content.Context
+import com.wy.diary.data.model.ApiResponse
+import com.wy.diary.data.remote.ServerTodo
+import okhttp3.ResponseBody.Companion.toResponseBody
+import java.io.IOException
+import java.lang.reflect.Proxy
+import retrofit2.HttpException
+import retrofit2.Response
 import android.content.ContextWrapper
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -347,5 +354,128 @@ class LocalSnapshotsTest {
             store.database.close()
             dir.deleteRecursively()
         }
+    }
+
+    private fun fakeApi(reply: (String,Array<out Any?>) -> Any): JournalApi =
+        Proxy.newProxyInstance(JournalApi::class.java.classLoader,arrayOf(JournalApi::class.java)) {
+            _,method,args ->
+            try { reply(method.name,args) } catch (e: IOException) {
+                // 动态代理不能直接抛出受检异常，通过挂起函数的 continuation 传回网络错误。
+                (args.last() as kotlin.coroutines.Continuation<*>).resumeWith(Result.failure(e))
+                kotlin.coroutines.intrinsics.COROUTINE_SUSPENDED
+            }
+        } as JournalApi
+
+    private fun conflict(): Nothing = throw HttpException(Response.error<Unit>(409,"".toResponseBody()))
+
+    @Test fun deleteConflictAfterCursorPassedRecord(): Unit = runBlocking(Dispatchers.IO) {
+        val store = JournalStore(context,user)
+        val owner = store.owner()
+        try {
+            val old = DiaryRecord("entry","2026-12-30","","","old",emptyList(),"","")
+            val deletion = JournalDeletion(owner,"entry",2,store.gson.toJson(old))
+            store.dao.put(deletion)
+            val update = JournalChange(7,false,old.copy(editorContent = "new"))
+            store.merge(owner,JournalPage("epoch",listOf(update),false))
+            val api = fakeApi { name,_ -> when (name) {
+                "delete" -> conflict()
+                "currentDiary" -> ApiResponse("success","",update)
+                else -> error(name)
+            } }
+            val sync = JournalSync(store,TodoSyncHandler(store))
+            val offline = fakeApi { name,_ -> if (name == "delete") conflict() else throw IOException("offline") }
+            assertTrue(runCatching { sync.deleteRemote(deletion,offline) {} }.exceptionOrNull() is IOException)
+            assertEquals(listOf(deletion),store.dao.deletions(owner))
+            assertTrue(sync.deleteRemote(deletion,api) {})
+            assertEquals(7L,store.dao.find(owner,"entry")!!.version)
+            assertEquals("new",store.parse(store.dao.find(owner,"entry")!!.body).editorContent)
+            assertTrue(store.dao.deletions(owner).isEmpty())
+        } finally { store.database.close(); dir.deleteRecursively() }
+    }
+
+    @Test fun todoDeleteConflictKeepsOtherPagesOffline(): Unit = runBlocking(Dispatchers.IO) {
+        val store = JournalStore(context,user)
+        val owner = store.owner()
+        val dao = store.database.todos()
+        try {
+            val item = TodoItem("target","old",createTime = "",updateTime = "")
+            dao.put(LocalTodo.from(owner,item).copy(version = 2,deleted = true,operation = "delete"))
+            dao.put(LocalTodo.from(owner,item.copy(todoId = "other")).copy(version = 6))
+            val cursor = JournalCursor("todo:$owner","epoch",10)
+            store.dao.put(cursor)
+            val change = TodoChange("target",8,false,ServerTodo(17,"new",null,"PENDING","HIGH",null,null,null,null,null))
+            val api = fakeApi { name,args -> when (name) {
+                "todo" -> conflict()
+                "currentTodo" -> ApiResponse("success","",change)
+                "todos" -> if (args[0] == 0L) ApiResponse("success","",TodoPage("epoch",listOf(change),true))
+                    else throw IOException("offline")
+                else -> error(name)
+            } }
+            val failure = runCatching { TodoSyncHandler(store).run(owner,api) {} }.exceptionOrNull()
+            assertTrue(failure is IOException)
+            assertNotNull(dao.find(owner,"other"))
+            assertEquals(cursor,store.dao.cursor(cursor.owner))
+            assertEquals("new",dao.find(owner,"target")!!.item().title)
+            assertTrue(dao.pending(owner).isEmpty())
+        } finally { store.database.close(); dir.deleteRecursively() }
+    }
+
+    @Test fun upgradeStopsWhenProtectionCannotBeWritten(): Unit = runBlocking(Dispatchers.IO) {
+        val store = JournalStore(context,user)
+        val draft = JournalDraft(store.owner(),"","keep")
+        store.dao.put(draft)
+        val raw = store.database.openHelper.writableDatabase
+        for (name in listOf("LocalTodo","JournalDeletion","MediaDigest")) raw.execSQL("DROP TABLE $name")
+        raw.version = 1
+        store.database.close()
+        val block = File(dir,"before-migration").apply { writeText("blocked") }
+        val failed = JournalStore(context,user)
+        try {
+            assertTrue(runCatching { failed.dao.draft(draft.owner,"") }.isFailure)
+            assertFalse(failed.protection.damaged.value)
+            failed.database.close()
+            check(block.delete())
+            val retry = JournalStore(context,user)
+            try {
+                assertEquals(draft,retry.dao.draft(draft.owner,""))
+                assertTrue(block.listFiles()!!.any { it.extension == "jsonl" })
+            } finally { retry.database.close() }
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun lostAcknowledgementReplaysFrozenWriteAfterReopen(): Unit = runBlocking(Dispatchers.IO) {
+        var store = JournalStore(context,user)
+        val owner = store.owner()
+        try {
+            val item = TodoItem("target","first",createTime = "",updateTime = "")
+            val original = LocalTodo.from(owner,item).copy(operation = "create")
+            store.database.todos().put(original)
+            val attempts = mutableListOf<TodoWrite>()
+            val api = fakeApi { name,args -> when (name) {
+                "todo" -> {
+                    val write = args[1] as TodoWrite
+                    attempts.add(write)
+                    if (attempts.size == 1) throw IOException("lost response")
+                    val seq = if (write.operation == "create") 1L else 2L
+                    val body = ServerTodo(17,write.body!!.title,null,"PENDING","HIGH",null,null,null,null,null)
+                    ApiResponse("success","",TodoChange("target",seq,false,body))
+                }
+                "todos" -> ApiResponse("success","",TodoPage("epoch",emptyList(),false))
+                else -> error(name)
+            } }
+            assertTrue(runCatching { TodoSyncHandler(store).run(owner,api) {} }.exceptionOrNull() is IOException)
+            store.database.close()
+            store = JournalStore(context,user)
+            val dao = store.database.todos()
+            val frozen = dao.find(owner,"target")!!.sending
+            assertNotNull(frozen)
+            dao.put(LocalTodo.from(owner,item.copy(title = "later")).copy(operation = "edit",sending = frozen))
+            TodoSyncHandler(store).run(owner,api) {}
+            assertEquals(3,attempts.size)
+            assertEquals(attempts[0],attempts[1])
+            assertEquals(1L,attempts.last().base)
+            assertEquals("later",dao.find(owner,"target")!!.item().title)
+            assertTrue(dao.pending(owner).isEmpty())
+        } finally { store.database.close(); dir.deleteRecursively() }
     }
 }

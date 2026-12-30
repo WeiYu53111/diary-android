@@ -60,7 +60,7 @@ fun DiaryScreen(
         var ruled by rememberSaveable { mutableStateOf(true) }
         val location = uiState.address.takeUnless { it == "未选择地址" }.orEmpty()
         val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-        val canSave = !uiState.isSaving && (uiState.editorContent.isNotBlank() || uiState.photos.isNotEmpty())
+        val canSave = !uiState.unavailable && !uiState.importingPhoto && !uiState.isSaving && (uiState.editorContent.isNotBlank() || uiState.photos.isNotEmpty())
 
         Scaffold(
             containerColor = colors.surface,
@@ -83,7 +83,7 @@ fun DiaryScreen(
                     ) {
                         Icon(Icons.Outlined.AutoStories, null, tint = colors.primary, modifier = Modifier.size(23.dp))
                         Spacer(Modifier.width(9.dp))
-                        Text("今日日记", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(if (uiState.editing) "待同步日记" else "今日日记", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.weight(1f))
                         IconToggleButton(checked = ruled, onCheckedChange = { ruled = it }) {
                             Icon(if (ruled) Icons.Outlined.Subject else Icons.Outlined.CropSquare,
@@ -98,11 +98,19 @@ fun DiaryScreen(
                             )
                         ) { Text("保存") }
                     }
-                    if (!compact) DateLandscape(dark)
+                    if (uiState.importingPhoto || uiState.draftSaved || uiState.unavailable) {
+                        Text(when {
+                            uiState.unavailable -> "无法读取本地数据，请检查登录和存储空间"
+                            uiState.importingPhoto -> "正在复制照片到本机…"
+                            else -> "草稿已保存到本机"
+                        }, Modifier.padding(horizontal = 24.dp), color = colors.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelSmall)
+                    }
+                    if (!compact && !uiState.editing) DateLandscape(dark)
                     Column(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 24.dp)) {
                         JournalEditor(
                             text = uiState.editorContent, onChange = onEditorContentChange,
-                            readOnly = uiState.isSaving, ruled = ruled,
+                            readOnly = uiState.unavailable || uiState.isSaving, ruled = ruled,
                             modifier = Modifier.fillMaxWidth().weight(1f)
                         )
                         if (uiState.photos.isNotEmpty() && !compact) PhotoStrip(uiState.photos, onRemovePhoto)

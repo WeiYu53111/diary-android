@@ -64,7 +64,7 @@ class WriteActivity : ComponentActivity() {
                     onAddressChange = { diaryViewModel.updateAddress(it) },
                     onSaveClick = { 
                         // 保存日记
-                        diaryViewModel.saveDiary(this@WriteActivity)
+                        diaryViewModel.saveDiary()
                     },
                     onNavigateToHistory = { navigateToHistoryPage() },
                     onNavigateToTodo = { navigateToTodoPage() }
@@ -76,7 +76,8 @@ class WriteActivity : ComponentActivity() {
         lifecycleScope.launch {
             diaryViewModel.uiState.collect { state ->
                 if (state.isSaveSuccess) {
-                    Toast.makeText(this@WriteActivity, "保存成功", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@WriteActivity, "已保存到本机，联网后自动同步", Toast.LENGTH_SHORT).show()
+                    if (state.editing) finish()
                     diaryViewModel.clearSaveSuccessFlag() // 清除保存成功标志
                 }
                 
@@ -86,6 +87,11 @@ class WriteActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onStop() {
+        diaryViewModel.flush()
+        super.onStop()
     }
 
     private fun openPhotoPicker() {

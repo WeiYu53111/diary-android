@@ -11,6 +11,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.lifecycleScope
 import com.wy.diary.R
+import com.wy.diary.BuildConfig
 import com.wy.diary.data.model.DiaryItem
 import com.wy.diary.data.model.DiaryRecord
 import com.wy.diary.ui.screen.DiaryHistoryScreen
@@ -28,15 +29,31 @@ class DiaryHistoryActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        val started = android.os.SystemClock.elapsedRealtime()
+        // 在首次 Compose 组合前启动本地查询。
+        val localState = viewModel.uiState
         setContent {
             DiaryAndroidTheme {
-                val uiState by viewModel.uiState.collectAsState()
+                val uiState by localState.collectAsState()
                 
+                androidx.compose.runtime.LaunchedEffect(uiState.diaryItems.isNotEmpty()) {
+                    if (BuildConfig.DEBUG && uiState.diaryItems.isNotEmpty()) {
+                        androidx.compose.runtime.withFrameNanos { }
+                        android.util.Log.d("JournalTiming", "local frame ms=" +
+                            (android.os.SystemClock.elapsedRealtime() - started))
+                    }
+                }
                 DiaryHistoryScreen(
                     uiState = uiState,
+                    unmetered = viewModel.unmetered.collectAsState().value,
+                    onNetworkChange = viewModel::changeNetwork,
                     onRefresh = { viewModel.refreshData() },
                     onLoadMore = { viewModel.loadMoreData() },
-                    onDiaryClick = { diary -> navigateToDiaryDetail(diary) },
+                    onDiaryClick = { diary ->
+                        if (diary.pendingSync) startActivity(Intent(this, WriteActivity::class.java)
+                            .putExtra("pending_id",diary.diaryId))
+                        else navigateToDiaryDetail(diary)
+                    },
                     onDeleteClick = { diary -> viewModel.deleteDiary(diary) },
                     onImageClick = { imageUrls, clickedIndex -> navigateToImagePreview(imageUrls, clickedIndex) },
                     onWriteClick = { navigateToWriteDiary() },

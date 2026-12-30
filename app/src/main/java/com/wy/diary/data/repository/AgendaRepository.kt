@@ -30,6 +30,7 @@ class AgendaRepository @Inject constructor(
     private val api: TodoService,
     private val app: AppRepository,
     private val cache: AgendaCache,
+    private val journal: com.wy.diary.sync.JournalStore,
     private val diaries: DiaryRepositoryHttpImpl
 ) {
     private val gson = Gson()
@@ -80,6 +81,10 @@ class AgendaRepository @Inject constructor(
     suspend fun suggestions(diaryId: String) = api.analyze(diaryId).required()
 
     suspend fun source(id: String): DiaryItem {
+        val local = withContext(Dispatchers.IO) {
+            journal.dao.find(journal.owner(),id)?.let(journal::item)
+        }
+        if (local != null) return local
         val record = api.diary(id).required()
         return diaries.resolveImages(DiaryListPagedData(listOf(record), 1, 1, false)).records.first().toDiaryItem()
     }

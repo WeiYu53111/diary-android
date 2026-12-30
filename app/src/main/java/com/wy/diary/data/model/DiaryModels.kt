@@ -64,6 +64,7 @@ data class BackupStartResponse(
 
 // UI 状态数据类
 data class DiaryHistoryUIState(
+    val syncMessage: String = "",
     val isLoading: Boolean = false,
     val diaryItems: List<DiaryItem> = emptyList(),
     val totalCount: Int = 0,
@@ -89,7 +90,9 @@ data class DiaryItem(
     val content: String,
     val images: List<String> = emptyList(),
     val createTimeFormatted: String,
-    val address: String?
+    val address: String?,
+    val syncLabel: String? = null,
+    val pendingSync: Boolean = false
 ): Parcelable
 
 // 用户信息数据模型
@@ -141,7 +144,11 @@ data class DiaryUiState(
     val saveProgress: Float = 0f,                  // 添加这个字段
     val error: String? = null,
     val uploadProgress: Float = 0f, // 0-1之间
-    val currentUploadingPhoto: Uri? = null
+    val currentUploadingPhoto: Uri? = null,
+    val editing: Boolean = false,
+    val draftSaved: Boolean = false,
+    val importingPhoto: Boolean = false,
+    val unavailable: Boolean = false
 )
 
 // 保存步骤枚举

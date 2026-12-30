@@ -19,6 +19,8 @@ class DiaryApplication : Application() {
     @Inject
     lateinit var imageCacheManager: HybridImageCacheManager
     
+    @Inject lateinit var journalSync: com.wy.diary.sync.JournalSync
+
     override fun onCreate() {
         super.onCreate()
         
@@ -27,7 +29,8 @@ class DiaryApplication : Application() {
         
         // 初始化数据缓存管理器
         cacheManager.initialize()
-        cacheManager.startPeriodicCacheSync()
+        journalSync.periodic()
+        journalSync.monitor()
         cacheManager.startPeriodicCacheCleanup()
         
         // 初始化图片缓存（异步执行）

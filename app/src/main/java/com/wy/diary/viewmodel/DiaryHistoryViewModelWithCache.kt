@@ -2,94 +2,79 @@ package com.wy.diary.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.wy.diary.data.model.DiaryHistoryUIState
-import com.wy.diary.data.model.DiaryItem
-import com.wy.diary.data.model.DiaryListPagedData
-import com.wy.diary.data.repository.DiaryRepository
+import com.wy.diary.data.model.*
+import com.wy.diary.sync.*
 import com.wy.diary.util.toDiaryItems
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
 import javax.inject.Inject
 
 @HiltViewModel
 class DiaryHistoryViewModelWithCache @Inject constructor(
-    private val diaryRepository: DiaryRepository
+    private val store: JournalStore, private val sync: JournalSync
 ) : ViewModel() {
-    private val state = MutableStateFlow(DiaryHistoryUIState())
+    private val state = MutableStateFlow(DiaryHistoryUIState(isLoading = true))
     val uiState = state.asStateFlow()
-    private var nextPage = 1
-    private var loading: Job? = null
-    private var deleting = false
-    private val removed = mutableSetOf<String>()
+    private val limit = MutableStateFlow(20)
+    @Volatile private var owner = ""
 
-    init { refreshData() }
+    init {
+        viewModelScope.launch(Dispatchers.IO) {
+            store.accounts.collectLatest { account ->
+                owner = account
+                state.value = DiaryHistoryUIState(isLoading = account.isNotBlank())
+                if (account.isBlank()) return@collectLatest
+                var first = true
+                limit.collectLatest { size ->
+                    val dao = store.dao
+                    val list = combine(dao.observe(account,size),dao.edits(account)) { entries, edits ->
+                        entries.map { row ->
+                            val item = store.item(row)
+                            if (row.id in edits) item.copy(pendingSync = true, syncLabel = "有本地草稿") else item
+                        }
+                    }
+                    combine(list,dao.count(account),dao.waiting(account),sync.status) { rows,total,waiting,current ->
+                        val status = current.takeIf { it.owner == account }
+                        DiaryHistoryUIState(diaryItems = rows,totalCount = total,
+                            hasMoreData = total > rows.size,
+                            syncMessage = listOfNotNull(
+                                if (waiting > 0) "$waiting 篇待同步" else null,
+                                status?.text?.takeIf { it.isNotEmpty() }
+                            ).joinToString(" · "))
+                    }.flowOn(Dispatchers.IO).catch { state.value = DiaryHistoryUIState(loadFailed = true) }
+                        .collect {
+                            state.value = it
+                            if (first) {
+                                first = false
+                                sync.refreshIfIdle()
+                            }
+                        }
+                }
+            }
+        }
+    }
 
     fun loadMoreData() {
-        if (state.value.hasMoreData) load(nextPage)
+        if (state.value.hasMoreData) limit.update { it + 20 }
     }
 
-    fun refreshData() = load(1)
+    val unmetered = sync.wifiOnly
+    fun changeNetwork(value: Boolean) = sync.wifi(value)
 
-    private fun load(page: Int) {
-        val previous = state.value
-        if (previous.isLoading || previous.isRefreshing || deleting) return
-        val refreshing = page == 1 && previous.diaryItems.isNotEmpty()
-        state.value = previous.copy(isLoading = !refreshing, isRefreshing = refreshing,
-            errorMessage = null, loadFailed = false)
-        loading = viewModelScope.launch {
-            try {
-                val updated = withContext(Dispatchers.IO) {
-                    val data = diaryRepository.getDiaryList(page, PAGE_SIZE).getOrThrow()
-                    previous.withPage(data, page == 1, removed)
-                }
-                nextPage = page + 1
-                state.value = updated
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (e: Exception) {
-                state.value = previous.copy(loadFailed = true, retryRefresh = page == 1, errorMessage = "日记加载失败，请稍后重试")
-            }
-        }
-    }
+    fun refreshData() = sync.request()
 
-    fun deleteDiary(diaryItem: DiaryItem) {
-        if (deleting) return
-        deleting = true
+    fun deleteDiary(diary: DiaryItem) {
+        if (diary.pendingSync) return
+        val account = owner
         viewModelScope.launch {
-            try {
-                loading?.join()
-                val deleted = diaryRepository.deleteDiary(diaryItem.diaryId, diaryItem.logTime).getOrThrow()
-                check(deleted)
-                removed += diaryItem.diaryId
-                state.value = state.value.copy(
-                    diaryItems = state.value.diaryItems.filterNot { it.diaryId in removed },
-                    totalCount = (state.value.totalCount - 1).coerceAtLeast(0)
-                )
-                // 删除改变后续页的偏移量，下一次从上一个页边界补齐。
-                nextPage = pageAfterDelete(state.value.diaryItems.size, PAGE_SIZE)
-                if (state.value.diaryItems.isEmpty() && state.value.hasMoreData) {
-                    deleting = false
-                    refreshData()
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (e: Exception) {
-                state.value = state.value.copy(errorMessage = "删除失败，请稍后重试")
-            } finally {
-                deleting = false
-            }
+            try { sync.delete(account,diary.diaryId) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { state.update { it.copy(errorMessage = "删除需要连接服务器，请稍后重试") } }
         }
     }
 
-    fun clearError() { state.value = state.value.copy(errorMessage = null) }
-
-    private companion object { const val PAGE_SIZE = 10 }
+    fun clearError() { state.update { it.copy(errorMessage = null) } }
 }
 
 internal fun pageAfterDelete(remaining: Int, pageSize: Int) = remaining / pageSize + 1

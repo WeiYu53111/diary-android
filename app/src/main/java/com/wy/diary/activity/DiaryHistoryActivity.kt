@@ -51,11 +51,7 @@ class DiaryHistoryActivity : ComponentActivity() {
                         onSync = openSync,
                         onRefresh = { viewModel.refreshData() },
                         onLoadMore = { viewModel.loadMoreData() },
-                        onDiaryClick = { diary ->
-                            if (diary.pendingSync) startActivity(Intent(this, WriteActivity::class.java)
-                                .putExtra("pending_id",diary.diaryId))
-                            else navigateToDiaryDetail(diary)
-                        },
+                        onDiaryClick = ::navigateToDiaryDetail,
                         onDeleteClick = { diary -> viewModel.deleteDiary(diary) },
                         onImageClick = { imageUrls, clickedIndex -> navigateToImagePreview(imageUrls, clickedIndex) },
                         onWriteClick = { navigateToWriteDiary() },

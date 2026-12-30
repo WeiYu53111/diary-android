@@ -23,6 +23,8 @@ class DiaryViewModel @Inject constructor(
     private val state = MutableStateFlow(DiaryUiState(isSaving = true))
     val uiState = state.asStateFlow()
     private var debounce: Job? = null
+    private var checkpoint: Job? = null
+    private var writtenGeneration = 0L
     private val writes = Mutex()
     @Volatile private var generation = 0L
     private var changed = false
@@ -35,8 +37,7 @@ class DiaryViewModel @Inject constructor(
                 original = store.open(owner,slot)
                 state.value = DiaryUiState(editorContent = original.editorContent.orEmpty(),
                     address = original.address.orEmpty(), editing = slot.isNotEmpty(),
-                    photos = original.imageUrls.orEmpty().map { store.photo(owner,it) },
-                    draftSaved = original.editorContent.orEmpty().isNotEmpty() || !original.imageUrls.isNullOrEmpty())
+                    photos = original.imageUrls.orEmpty().map { store.photo(owner,it) })
                 store.refreshIfIdle()
                 store.accounts.collect { active ->
                     if (active != owner) {
@@ -58,14 +59,27 @@ class DiaryViewModel @Inject constructor(
 
     private fun edit(transform: (DiaryUiState) -> DiaryUiState) {
         if (state.value.isSaving || state.value.unavailable) return
+        val next = transform(state.value)
+        if (next == state.value) return
         if (!changed && slot.isEmpty() && state.value.editorContent.isEmpty() && state.value.photos.isEmpty()) {
             original = store.blank().copy(diaryId = original.diaryId)
         }
         changed = true
         generation++
-        state.update { transform(it).copy(draftSaved = false) }
+        state.value = next
         debounce?.cancel()
-        debounce = viewModelScope.launch { delay(1000); flush() }
+        debounce = viewModelScope.launch { delay(5_000); flush() }
+        // 连续输入时只启动一个定时任务，避免一直等不到停笔。
+        if (checkpoint == null) {
+            checkpoint = viewModelScope.launch { delay(30_000); flush() }
+        }
+    }
+
+    private fun cancelTimers() {
+        debounce?.cancel()
+        checkpoint?.cancel()
+        debounce = null
+        checkpoint = null
     }
 
     fun updateEditorContent(content: String) = edit { it.copy(editorContent = content) }
@@ -91,6 +105,7 @@ class DiaryViewModel @Inject constructor(
     }
 
     fun flush() {
+        cancelTimers()
         if (!changed || state.value.isSaving) return
         val record = snapshot()
         val ticket = generation
@@ -98,10 +113,10 @@ class DiaryViewModel @Inject constructor(
         store.scope.launch {
             try {
                 writes.withLock {
-                    if (ticket != generation) return@withLock
+                    if (ticket != generation || ticket == writtenGeneration) return@withLock
                     store.draft(owner,slot,record)
+                    writtenGeneration = ticket
                 }
-                if (ticket == generation) state.update { it.copy(draftSaved = true) }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { state.update { it.copy(error = "草稿未保存，请检查可用空间") } }
         }
@@ -113,7 +128,7 @@ class DiaryViewModel @Inject constructor(
         state.update { it.copy(isSaving = true,error = null) }
         val record = snapshot()
         generation++
-        debounce?.cancel()
+        cancelTimers()
         store.scope.launch {
             try {
                 writes.withLock { store.save(owner,slot,record) }

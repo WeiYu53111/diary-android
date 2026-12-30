@@ -99,11 +99,10 @@ fun DiaryScreen(
                             )
                         ) { Text("保存") }
                     }
-                    if (uiState.importingPhoto || uiState.draftSaved || uiState.unavailable) {
+                    if (uiState.importingPhoto || uiState.unavailable) {
                         Text(when {
                             uiState.unavailable -> "无法读取本地数据，请检查登录和存储空间"
-                            uiState.importingPhoto -> "正在复制照片到本机…"
-                            else -> "草稿已保存到本机"
+                            else -> "正在复制照片到本机…"
                         }, Modifier.padding(horizontal = 24.dp), color = colors.onSurfaceVariant,
                             style = MaterialTheme.typography.labelSmall)
                     }

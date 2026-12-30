@@ -25,6 +25,7 @@ fun DiaryDetailScreen(
     uiState: DiaryDetailUiState,
     onBackClick: () -> Unit,
     onImageClick: (List<String>, Int) -> Unit,
+    onEdit: () -> Unit,
     onAdd: () -> Unit = {},
     onExtract: () -> Unit = {}
 ) = JournalTheme { dark ->
@@ -38,6 +39,9 @@ fun DiaryDetailScreen(
                 IconButton(onClick = onBackClick) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回历史") }
                 Text("日记详情", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 TextButton(onClick = { enlarged = !enlarged }) { Text(if (enlarged) "标准字号" else "大字号") }
+                if (diary != null && !uiState.isLoading) {
+                    TextButton(onClick = onEdit) { Text("编辑") }
+                }
             }
             when {
                 uiState.isLoading -> CircularProgressIndicator(Modifier.padding(32.dp))
@@ -114,6 +118,6 @@ fun DiaryDetailPreview() {
         "下班时刚好赶上落日，沿着湖边绕了一圈。\n\n走到木桥的时候，一只白鹭从芦苇丛里飞了出来。水面很静，能看到翅膀扫过的倒影。",
         emptyList(), "12月03日 18:40", "湖滨公园")
     DiaryAndroidTheme(darkTheme = false, dynamicColor = false) {
-        DiaryDetailScreen(DiaryDetailUiState(isLoading = false, diary = entry), {}, { _, _ -> })
+        DiaryDetailScreen(DiaryDetailUiState(isLoading = false, diary = entry), {}, { _, _ -> }, onEdit = {})
     }
 }

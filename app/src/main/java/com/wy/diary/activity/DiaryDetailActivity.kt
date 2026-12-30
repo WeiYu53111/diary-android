@@ -53,6 +53,10 @@ class DiaryDetailActivity : ComponentActivity() {
                 com.wy.diary.ui.screen.ReviewDialog(review)
                 DiaryDetailScreen(
                     uiState = uiState,
+                    onEdit = {
+                        startActivity(android.content.Intent(this, WriteActivity::class.java)
+                            .putExtra("pending_id", diary.diaryId))
+                    },
                     onAdd = {
                         startActivity(android.content.Intent(this, CreateTodoActivity::class.java)
                             .putExtra("source_diary_id", diary.diaryId))

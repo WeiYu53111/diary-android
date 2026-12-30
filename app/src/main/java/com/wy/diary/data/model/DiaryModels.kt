@@ -147,7 +147,6 @@ data class DiaryUiState(
     val uploadProgress: Float = 0f, // 0-1之间
     val currentUploadingPhoto: Uri? = null,
     val editing: Boolean = false,
-    val draftSaved: Boolean = false,
     val importingPhoto: Boolean = false,
     val unavailable: Boolean = false
 )

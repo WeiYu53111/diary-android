@@ -10,6 +10,12 @@ data class JournalPage(val epoch: String, val changes: List<JournalChange>, val 
 data class JournalWrite(val base: Long, val operation: String, val body: DiaryRecord)
 
 interface JournalApi {
+    @GET("/api/db/diary/sync/{id}")
+    suspend fun currentDiary(@Path("id") id: String): ApiResponse<JournalChange>
+
+    @GET("/api/todo/sync/{id}")
+    suspend fun currentTodo(@Path("id") id: String): ApiResponse<TodoChange>
+
     @GET("/api/db/diary/changes")
     suspend fun changes(@Query("after") after: Long, @Query("epoch") epoch: String): ApiResponse<JournalPage>
 
@@ -24,6 +30,12 @@ interface JournalApi {
     @PUT("/api/db/diary/sync/{id}")
     suspend fun save(@Path("id") id: String, @Body body: JournalWrite): ApiResponse<Long>
 
-    @POST("/api/db/diary/delete")
-    suspend fun delete(@Body body: Map<String,String>): ApiResponse<Boolean>
+    @DELETE("/api/db/diary/sync/{id}")
+    suspend fun delete(@Path("id") id: String,@Query("base") base: Long): ApiResponse<Boolean>
+
+    @GET("/api/todo/changes")
+    suspend fun todos(@Query("after") after: Long,@Query("epoch") epoch: String): ApiResponse<TodoPage>
+
+    @PUT("/api/todo/sync/{id}")
+    suspend fun todo(@Path("id") id: String,@Body body: TodoWrite): ApiResponse<TodoChange>
 }

@@ -1,129 +1,128 @@
 package com.wy.diary.data.repository
 
+import androidx.room.withTransaction
 import com.wy.diary.data.model.*
-import kotlinx.coroutines.flow.Flow
+import com.wy.diary.data.remote.*
+import com.wy.diary.sync.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.util.UUID
+import javax.inject.Inject
+import javax.inject.Singleton
 
-/**
- * 待办事项Repository接口
- * 定义了所有待办事项相关的数据操作
- */
+data class TodoList(val rows: List<TodoItem>,val count: Int,val progress: TodayProgress,val message: String?)
+
 interface TodoRepository {
-
-    // =============================================================================
-    // 基础CRUD操作
-    // =============================================================================
-
-    /**
-     * 创建待办事项
-     */
+    val accounts: Flow<String>
+    suspend fun account(): String
+    fun observe(owner: String,view: AgendaView,day: String,query: String,important: Boolean,limit: Int): Flow<TodoList>
+    fun refresh()
     suspend fun createTodo(request: TodoRequest): Result<String>
-
-    /**
-     * 更新待办事项
-     */
     suspend fun updateTodo(request: TodoRequest): Result<String>
-
-    /**
-     * 获取待办事项详情
-     */
     suspend fun getTodoDetail(todoId: String): Result<TodoItem>
+    suspend fun toggleTodoStatus(id: String,done: Boolean): Result<Boolean>
+    suspend fun batchUpdateTodoStatus(ids: List<String>,done: Boolean): Result<Boolean>
+    suspend fun batchDeleteTodos(ids: List<String>): Result<Boolean>
+    suspend fun restore(id: String,status: String)
+    suspend fun postpone(id: String,day: LocalDate)
+    suspend fun source(id: String): DiaryItem
+    suspend fun suggestions(diaryId: String): List<Suggestion>
+}
 
-    /**
-     * 删除待办事项
-     */
-    suspend fun deleteTodo(todoId: String): Result<Boolean>
+@Singleton
+class TodoRepositoryImpl @Inject constructor(
+    private val store: JournalStore,private val sync: JournalSync,private val api: TodoService
+) : TodoRepository {
+    private val dao get() = store.database.todos()
+    override val accounts get() = store.accounts
+    override suspend fun account() = store.owner()
+    override fun refresh() = sync.refreshIfIdle()
 
-    // =============================================================================
-    // 列表查询操作
-    // =============================================================================
+    override fun observe(owner: String,view: AgendaView,day: String,query: String,important: Boolean,limit: Int): Flow<TodoList> {
+        val term = query.trim().lowercase()
+        val rows = dao.page(owner,view.name,day,important,term,limit).distinctUntilChanged().map { list ->
+            list.map { store.gson.fromJson(it,TodoItem::class.java) }
+        }
+        val status = combine(dao.waiting(owner),dao.issue(owner),sync.status) { waiting,issue,state ->
+            issue ?: when {
+                waiting > 0 -> "$waiting 项待同步"
+                state.owner == owner && !state.busy && state.shared -> state.text.ifBlank { null }
+                else -> null
+            }
+        }
+        return combine(rows,dao.count(owner,view.name,day,important,term),dao.progress(owner,day),status,::TodoList)
+            .flowOn(Dispatchers.IO)
+    }
 
-    /**
-     * 获取待办事项列表（分页）
-     */
-    suspend fun getTodoList(
-        pageIndex: Int,
-        pageSize: Int,
-        filterType: TodoFilterType = TodoFilterType.ALL
-    ): Result<TodoListPagedData>
+    private suspend fun <T> result(action: suspend () -> T): Result<T> = try {
+        Result.success(action())
+    } catch (e: CancellationException) { throw e }
+      catch (e: Exception) { Result.failure(e) }
 
-    /**
-     * 搜索待办事项
-     */
-    suspend fun searchTodos(
-        query: String,
-        pageIndex: Int,
-        pageSize: Int
-    ): Result<TodoListPagedData>
+    private suspend fun edit(ids: List<String>,create: Boolean = false,transform: (TodoItem?) -> TodoItem?) {
+        val owner = account()
+        store.database.withTransaction {
+            for (id in ids.distinct()) {
+                val row = dao.find(owner,id)
+                check((row == null) == create && row?.deleted != true)
+                val item = transform(row?.item())
+                val op = UUID.randomUUID().toString()
+                if (item == null) {
+                    checkNotNull(row)
+                    if (row.version == 0L && row.sending == null) dao.remove(owner,id)
+                    else dao.put(row.copy(operation = op,deleted = true,problem = null))
+                } else {
+                    require(item.title.isNotBlank() && item.title.length <= 255)
+                    dao.put(LocalTodo.from(owner,item.copy(updateTime = now())).copy(
+                        serverId = row?.serverId,version = row?.version ?: 0,operation = op,sending = row?.sending))
+                }
+            }
+        }
+        sync.request()
+    }
 
-    /**
-     * 获取待办事项Flow - 用于实时更新UI
-     */
-    fun getTodosFlow(): Flow<List<TodoItem>>
+    private fun now() = LocalDateTime.now().withNano(0).toString()
+    private fun TodoRequest.applyTo(item: TodoItem) = item.copy(title = title.trim(),description = description,
+        priority = TodoPriority.valueOf(priority.uppercase()),dueDate = dueDate,category = category,
+        tags = tags,plannedDate = plannedDate)
 
-    /**
-     * 根据状态获取待办事项Flow
-     */
-    fun getTodosByStatusFlow(isCompleted: Boolean): Flow<List<TodoItem>>
-
-    /**
-     * 获取今日待办事项
-     */
-    suspend fun getTodosForToday(): Result<List<TodoItem>>
-
-    /**
-     * 获取已逾期的待办事项
-     */
-    suspend fun getOverdueTodos(): Result<List<TodoItem>>
-
-    /**
-     * 获取高优先级待办事项
-     */
-    suspend fun getHighPriorityTodos(): Result<List<TodoItem>>
-
-    // =============================================================================
-    // 状态管理操作
-    // =============================================================================
-
-    /**
-     * 切换待办事项完成状态
-     */
-    suspend fun toggleTodoStatus(todoId: String, isCompleted: Boolean): Result<Boolean>
-
-    /**
-     * 批量更新待办事项状态
-     */
-    suspend fun batchUpdateTodoStatus(todoIds: List<String>, isCompleted: Boolean): Result<Boolean>
-
-    /**
-     * 批量删除待办事项
-     */
-    suspend fun batchDeleteTodos(todoIds: List<String>): Result<Boolean>
-
-    // =============================================================================
-    // 统计和分析
-    // =============================================================================
-
-    /**
-     * 获取待办事项统计信息
-     */
-    suspend fun getTodoStatistics(): Result<TodoStatistics>
-
-    /**
-     * 获取未完成待办事项数量
-     */
-    suspend fun getActiveTodoCount(): Result<Int>
-
-    // =============================================================================
-    // 数据同步
-    // =============================================================================
-
-    /**
-     * 同步数据 - 从服务器拉取最新数据
-     */
-    suspend fun syncTodos(): Result<Boolean>
-
-    /**
-     * 强制刷新缓存
-     */
-    suspend fun refreshCache(): Result<Boolean>
+    override suspend fun createTodo(request: TodoRequest) = result {
+        val id = UUID.randomUUID().toString()
+        edit(listOf(id),true) {
+            request.applyTo(TodoItem(id,request.title,createTime = now(),updateTime = now(),
+                sourceDiaryId = request.sourceDiaryId,sourceType = request.sourceType))
+        }
+        id
+    }
+    override suspend fun updateTodo(request: TodoRequest) = result {
+        val id = checkNotNull(request.todoId)
+        edit(listOf(id)) { request.applyTo(checkNotNull(it)) }
+        id
+    }
+    override suspend fun getTodoDetail(todoId: String) = result {
+        checkNotNull(dao.find(account(),todoId)?.takeUnless { it.deleted }).item()
+    }
+    private suspend fun status(ids: List<String>,status: String) = edit(ids) {
+        val done = status == "COMPLETED"
+        checkNotNull(it).copy(status = status,isCompleted = done,completedAt = if (done) it.completedAt ?: now() else null)
+    }
+    override suspend fun toggleTodoStatus(id: String,done: Boolean) = batchUpdateTodoStatus(listOf(id),done)
+    override suspend fun batchUpdateTodoStatus(ids: List<String>,done: Boolean) = result {
+        status(ids,if (done) "COMPLETED" else "PENDING")
+        true
+    }
+    override suspend fun batchDeleteTodos(ids: List<String>) = result {
+        edit(ids) { null }
+        true
+    }
+    override suspend fun restore(id: String,status: String) = status(listOf(id),status)
+    override suspend fun postpone(id: String,day: LocalDate) = edit(listOf(id)) {
+        checkNotNull(it).copy(plannedDate = day.toString())
+    }
+    override suspend fun source(id: String) = withContext(Dispatchers.IO) {
+        store.item(checkNotNull(store.dao.find(account(),id)))
+    }
+    override suspend fun suggestions(diaryId: String) = api.analyze(diaryId).required()
 }

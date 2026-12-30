@@ -31,31 +31,36 @@ class TodoActivity : ComponentActivity() {
         resumed = true
     }
 
+    private val syncCenter: com.wy.diary.viewmodel.SyncViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
         setContent {
             DiaryAndroidTheme {
-                TodoListScreen(
-                    viewModel = todoListViewModel,
-                    onNavigateToCreate = { title, plan ->
-                        editor.launch(Intent(this, CreateTodoActivity::class.java)
-                            .putExtra("title", title).putExtra("plan", plan))
-                    },
-                    onSource = { entry ->
-                        startActivity(Intent(this, DiaryDetailActivity::class.java).putExtra("DIARY_RECORD", entry))
-                    },
-                    onNavigateToEdit = { todo ->
-                        navigateToEditTodo(todo.todoId)
-                    },
-                    onNavigateToWrite = {
-                        navigateToWritePage()
-                    },
-                    onNavigateToHistory = {
-                        navigateToHistoryPage()
-                    },
-                )
+                com.wy.diary.ui.screen.SyncHost(syncCenter) { openSync ->
+                    TodoListScreen(
+                        viewModel = todoListViewModel,
+                        onSync = openSync,
+                        onNavigateToCreate = { title, plan ->
+                            editor.launch(Intent(this, CreateTodoActivity::class.java)
+                                .putExtra("title", title).putExtra("plan", plan))
+                        },
+                        onSource = { entry ->
+                            startActivity(Intent(this, DiaryDetailActivity::class.java).putExtra("DIARY_RECORD", entry))
+                        },
+                        onNavigateToEdit = { todo ->
+                            navigateToEditTodo(todo.todoId)
+                        },
+                        onNavigateToWrite = {
+                            navigateToWritePage()
+                        },
+                        onNavigateToHistory = {
+                            navigateToHistoryPage()
+                        },
+                    )
+                }
             }
         }
     }

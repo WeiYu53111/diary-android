@@ -13,13 +13,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import com.wy.diary.R
 import com.wy.diary.data.model.DiaryItem
 
 @Composable
@@ -106,7 +105,7 @@ fun JournalPhoto(url: String, index: Int, modifier: Modifier, extra: Int = 0, on
     ) {
         AsyncImage(model = url, contentDescription = "查看第 ${index + 1} 张照片",
             modifier = Modifier.matchParentSize(), contentScale = ContentScale.Crop,
-            error = painterResource(R.drawable.image_error))
+            error = rememberVectorPainter(Icons.Outlined.BrokenImage))
         if (extra > 0) {
             Spacer(Modifier.matchParentSize().background(Color.Black.copy(alpha = .46f)))
             Text("+$extra", color = Color.White, style = MaterialTheme.typography.titleMedium)

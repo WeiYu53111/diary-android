@@ -16,7 +16,7 @@ import com.wy.diary.data.model.DiaryItem
 import com.wy.diary.data.model.DiaryRecord
 import com.wy.diary.ui.screen.DiaryHistoryScreen
 import com.wy.diary.ui.theme.DiaryAndroidTheme
-import com.wy.diary.viewmodel.DiaryHistoryViewModelWithCache
+import com.wy.diary.viewmodel.DiaryHistoryViewModel
 import com.wy.diary.util.AnimationUtils
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
@@ -24,7 +24,9 @@ import kotlinx.coroutines.launch
 @AndroidEntryPoint
 class DiaryHistoryActivity : ComponentActivity() {
     // 使用带缓存的 ViewModel
-    private val viewModel: DiaryHistoryViewModelWithCache by viewModels()
+    private val viewModel: DiaryHistoryViewModel by viewModels()
+
+    private val syncCenter: com.wy.diary.viewmodel.SyncViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -43,23 +45,24 @@ class DiaryHistoryActivity : ComponentActivity() {
                             (android.os.SystemClock.elapsedRealtime() - started))
                     }
                 }
-                DiaryHistoryScreen(
-                    uiState = uiState,
-                    unmetered = viewModel.unmetered.collectAsState().value,
-                    onNetworkChange = viewModel::changeNetwork,
-                    onRefresh = { viewModel.refreshData() },
-                    onLoadMore = { viewModel.loadMoreData() },
-                    onDiaryClick = { diary ->
-                        if (diary.pendingSync) startActivity(Intent(this, WriteActivity::class.java)
-                            .putExtra("pending_id",diary.diaryId))
-                        else navigateToDiaryDetail(diary)
-                    },
-                    onDeleteClick = { diary -> viewModel.deleteDiary(diary) },
-                    onImageClick = { imageUrls, clickedIndex -> navigateToImagePreview(imageUrls, clickedIndex) },
-                    onWriteClick = { navigateToWriteDiary() },
-                    onBackupClick = { navigateToDataBackup() },
-                    onNavigateToTodo = { navigateToTodoPage() }
-                )
+                com.wy.diary.ui.screen.SyncHost(syncCenter) { openSync ->
+                    DiaryHistoryScreen(
+                        uiState = uiState,
+                        onSync = openSync,
+                        onRefresh = { viewModel.refreshData() },
+                        onLoadMore = { viewModel.loadMoreData() },
+                        onDiaryClick = { diary ->
+                            if (diary.pendingSync) startActivity(Intent(this, WriteActivity::class.java)
+                                .putExtra("pending_id",diary.diaryId))
+                            else navigateToDiaryDetail(diary)
+                        },
+                        onDeleteClick = { diary -> viewModel.deleteDiary(diary) },
+                        onImageClick = { imageUrls, clickedIndex -> navigateToImagePreview(imageUrls, clickedIndex) },
+                        onWriteClick = { navigateToWriteDiary() },
+                        onBackupClick = { navigateToDataBackup() },
+                        onNavigateToTodo = { navigateToTodoPage() }
+                    )
+                }
             }
         }
         

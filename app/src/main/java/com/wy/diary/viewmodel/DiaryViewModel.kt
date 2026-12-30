@@ -3,22 +3,18 @@ package com.wy.diary.viewmodel
 import android.net.Uri
 import androidx.lifecycle.*
 import com.wy.diary.data.model.*
-import com.wy.diary.data.repository.DiaryRepositoryHttpImpl
-import com.wy.diary.sync.*
+import com.wy.diary.data.repository.DiaryRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
-import java.util.UUID
 import javax.inject.Inject
 
 @HiltViewModel
 class DiaryViewModel @Inject constructor(
-    private val dates: DiaryRepositoryHttpImpl,
-    private val store: JournalStore,
-    private val sync: JournalSync,
+    private val store: DiaryRepository,
     saved: SavedStateHandle
 ) : ViewModel() {
     private val slot = saved.get<String>("pending_id").orEmpty()
@@ -32,29 +28,16 @@ class DiaryViewModel @Inject constructor(
     private var changed = false
     private var importing = 0
 
-    private fun blank(): DiaryRecord {
-        val date = dates.getCurrentDateInfo()
-        return DiaryRecord(UUID.randomUUID().toString(),date.logTime,date.logWeek,date.logLunar,"",emptyList(),
-            date.createTime,"未选择地址")
-    }
-
     init {
         viewModelScope.launch {
             try {
                 owner = store.owner()
-                original = withContext(Dispatchers.IO) {
-                    val draft = store.dao.draft(owner,slot)
-                    when {
-                        draft != null -> store.parse(draft.body)
-                        slot.isNotEmpty() -> store.parse(checkNotNull(store.dao.find(owner,slot)).body)
-                        else -> blank()
-                    }
-                }
+                original = store.open(owner,slot)
                 state.value = DiaryUiState(editorContent = original.editorContent.orEmpty(),
                     address = original.address.orEmpty(), editing = slot.isNotEmpty(),
-                    photos = original.imageUrls.orEmpty().map { Uri.fromFile(store.file(owner,it)) },
+                    photos = original.imageUrls.orEmpty().map { store.photo(owner,it) },
                     draftSaved = original.editorContent.orEmpty().isNotEmpty() || !original.imageUrls.isNullOrEmpty())
-                sync.refreshIfIdle()
+                store.refreshIfIdle()
                 store.accounts.collect { active ->
                     if (active != owner) {
                         generation++
@@ -76,7 +59,7 @@ class DiaryViewModel @Inject constructor(
     private fun edit(transform: (DiaryUiState) -> DiaryUiState) {
         if (state.value.isSaving || state.value.unavailable) return
         if (!changed && slot.isEmpty() && state.value.editorContent.isEmpty() && state.value.photos.isEmpty()) {
-            original = blank().copy(diaryId = original.diaryId)
+            original = store.blank().copy(diaryId = original.diaryId)
         }
         changed = true
         generation++
@@ -116,10 +99,7 @@ class DiaryViewModel @Inject constructor(
             try {
                 writes.withLock {
                     if (ticket != generation) return@withLock
-                    store.verify(owner)
-                    if (slot.isEmpty() && record.editorContent.isNullOrEmpty() && record.imageUrls.isNullOrEmpty()
-                        && record.address == "未选择地址") store.dao.discard(owner,slot)
-                    else store.dao.put(JournalDraft(owner,slot,store.gson.toJson(record)))
+                    store.draft(owner,slot,record)
                 }
                 if (ticket == generation) state.update { it.copy(draftSaved = true) }
             } catch (e: CancellationException) { throw e }
@@ -139,10 +119,9 @@ class DiaryViewModel @Inject constructor(
                 writes.withLock { store.save(owner,slot,record) }
                 withContext(Dispatchers.Main.immediate) {
                     changed = false
-                    original = blank()
+                    original = store.blank()
                     state.value = DiaryUiState(isSaveSuccess = true,editing = slot.isNotEmpty())
                 }
-                sync.request()
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) {
                 state.update { it.copy(isSaving = false,error = "本机保存失败，请检查账号、照片或存储空间") }

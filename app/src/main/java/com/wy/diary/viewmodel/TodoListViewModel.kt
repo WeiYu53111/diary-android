@@ -22,7 +22,7 @@ data class AgendaState(
     val next: Int = 0,
     val more: Boolean = false,
     val loading: Boolean = false,
-    val offline: Boolean = false,
+    val syncMessage: String? = null,
     val writing: Boolean = false,
     val error: String? = null,
     val selection: Set<String> = emptySet(),
@@ -33,8 +33,7 @@ data class AgendaState(
 
 @HiltViewModel
 class TodoListViewModel @Inject constructor(
-    private val todos: TodoRepository,
-    private val agenda: AgendaRepository
+    private val todos: TodoRepository
 ) : ViewModel() {
     private val state = MutableStateFlow(AgendaState())
     val uiState = state.asStateFlow()
@@ -43,7 +42,7 @@ class TodoListViewModel @Inject constructor(
 
     init { refresh() }
 
-    fun refresh() = load()
+    fun refresh() { load(); todos.refresh() }
     fun more() {
         val s = state.value
         if (s.more && !s.loading && !s.writing) load(append = true)
@@ -61,44 +60,28 @@ class TodoListViewModel @Inject constructor(
         state.update { it.copy(loading = true, error = null) }
         reading = viewModelScope.launch {
             try {
-                val owner = agenda.accountOrNull() ?: run {
-                    currentOwner = null
-                    state.value = AgendaState(error = "请重新登录")
-                    return@launch
-                }
-                ensureActive()
-                val switched = currentOwner != null && currentOwner != owner
-                if (switched) state.value = AgendaState(loading = true)
-                currentOwner = owner
-                val old = state.value
-                val continuing = append && !switched
-                if (debounce) delay(300)
-                val rows = if (continuing) old.rows.toMutableList() else mutableListOf()
-                var index = if (continuing) old.next else 0
-                var offline = continuing && old.offline
-                // 刷新已展开的页，避免批量操作后列表跳回顶部。
-                while (true) {
-                    val page = agenda.page(owner, old.view, LocalDate.now(), old.query.trim(), old.important, index++)
-                    ensureActive()
-                    rows.addAll(page.records.map { it.record().toTodoItem() })
-                    offline = offline || page.offline
-                    if (continuing || index >= old.next || !page.hasNext) {
-                        val unique = rows.distinctBy { it.todoId }
-                        state.update { s -> s.copy(rows = unique, count = page.totalCount,
-                            day = LocalDate.parse(page.today), progress = page.progress, next = index,
-                            more = page.hasNext, loading = false, offline = offline,
-                            selection = s.selection.intersect(unique.map { it.todoId }.toSet())) }
-                        break
+                if (debounce) delay(250)
+                todos.accounts.collectLatest { owner ->
+                    if (owner.isBlank()) {
+                        currentOwner = null
+                        state.value = AgendaState(error = "请重新登录")
+                        return@collectLatest
+                    }
+                    if (currentOwner != null && currentOwner != owner) state.value = AgendaState(loading = true)
+                    currentOwner = owner
+                    val old = state.value
+                    val day = LocalDate.now()
+                    val pages = (old.next + if (append) 1 else 0).coerceAtLeast(1)
+                    todos.observe(owner,old.view,day.toString(),old.query,old.important,pages * 30).collect { page ->
+                        state.update { s -> s.copy(rows = page.rows,count = page.count,day = day,
+                            progress = page.progress,next = pages,more = page.rows.size < page.count,
+                            loading = false,syncMessage = page.message,error = null,
+                            selection = s.selection.intersect(page.rows.map { it.todoId }.toSet())) }
                     }
                 }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) {
-                ensureActive()
-                if (currentOwner != agenda.accountOrNull()) {
-                    state.value = AgendaState(error = "账号已切换，请刷新")
-                } else {
-                    state.update { it.copy(loading = false, error = "加载失败，请检查网络或登录状态") }
-                }
+                state.update { it.copy(loading = false,error = "读取本机待办失败") }
             }
         }
     }
@@ -112,7 +95,7 @@ class TodoListViewModel @Inject constructor(
         state.update { it.copy(writing = true, notice = null, undo = null) }
         viewModelScope.launch {
             try {
-                check(currentOwner == agenda.account())
+                check(currentOwner == todos.account())
                 action()
                 state.update { it.copy(selection = emptySet(), notice = message, undo = undo) }
             } catch (e: CancellationException) { throw e }
@@ -120,7 +103,6 @@ class TodoListViewModel @Inject constructor(
                 state.update { it.copy(notice = "操作未全部完成，请检查后重试") }
             } finally {
                 state.update { it.copy(writing = false) }
-                refresh()
             }
         }
     }
@@ -143,7 +125,7 @@ class TodoListViewModel @Inject constructor(
         check(todos.toggleTodoStatus(row.todoId, !row.isCompleted).getOrThrow())
     }
 
-    fun undo(row: TodoItem) = write("已撤销") { agenda.restore(row.todoId, row.status) }
+    fun undo(row: TodoItem) = write("已撤销") { todos.restore(row.todoId, row.status) }
 
     fun complete() {
         val ids = state.value.selection.toList()
@@ -155,14 +137,14 @@ class TodoListViewModel @Inject constructor(
     }
 
     fun postpone(row: TodoItem) = write("计划已移至明天，截止日期保持不变") {
-        agenda.postpone(row.todoId, state.value.day.plusDays(1))
+        todos.postpone(row.todoId, state.value.day.plusDays(1))
     }
 
     fun source(id: String, open: (DiaryItem) -> Unit) {
         viewModelScope.launch {
             try {
-                val entry = agenda.source(id)
-                check(currentOwner == agenda.account())
+                val entry = todos.source(id)
+                check(currentOwner == todos.account())
                 open(entry)
             }
             catch (e: CancellationException) { throw e }

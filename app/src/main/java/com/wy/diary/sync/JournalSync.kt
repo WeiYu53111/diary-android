@@ -23,17 +23,28 @@ import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
-data class JournalStatus(val owner: String = "", val text: String = "", val busy: Boolean = false)
+data class JournalStatus(val owner: String = "", val text: String = "", val busy: Boolean = false, val shared: Boolean = true)
 
 @Singleton
-class JournalSync @Inject constructor(private val store: JournalStore) {
+class JournalSync @Inject constructor(private val store: JournalStore, private val todos: TodoSyncHandler) {
     private val context get() = store.context
     private val dao get() = store.dao
     private val work get() = WorkManager.getInstance(context)
     private val preferences by lazy { context.getSharedPreferences("journal-sync",Context.MODE_PRIVATE) }
     private val lock = Mutex()
+    @Volatile private var activeQueue = ""
     val status = MutableStateFlow(JournalStatus())
     val wifiOnly by lazy { MutableStateFlow(preferences.getBoolean("wifiOnly",false)) }
+
+    fun lastSuccess(owner: String) = preferences.getLong("success-$owner",0)
+
+    internal suspend fun <T> exclusive(owner: String,action: suspend (JournalApi) -> T): T =
+        lock.withLock {
+            verifyNetwork(owner)
+            val token = store.token()
+            check(store.key(token) == owner)
+            action(api(token))
+        }
 
     private fun api(token: String): JournalApi {
         // 令牌固定在一次同步，账号切换不会把旧队列交给新用户。
@@ -52,16 +63,18 @@ class JournalSync @Inject constructor(private val store: JournalStore) {
     // 局域网可连 Docker 时 Android 仍可能未通过公网验证。由 Worker 自行检查路由。
     fun monitor() {
         network.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
-            private var previous = this@JournalSync.network.activeNetwork
+            // 进程停止期间可能已恢复网络，首次可用通知也要唤醒待同步队列。
+            private var previous: Network? = null
             override fun onAvailable(network: Network) {
-                if (previous != network) request()
+                if (previous != network) request(reconnected = true)
                 previous = network
             }
             override fun onLost(network: Network) {
+                if (previous == network) previous = null
                 store.scope.launch {
                     val account = store.accounts.first()
                     if (account.isNotEmpty() && this@JournalSync.network.activeNetwork == null)
-                        status.value = JournalStatus(account,"离线 · 仅查看本机数据")
+                        status.value = JournalStatus(account,"离线 · 修改保存在本机")
                 }
             }
         })
@@ -83,30 +96,56 @@ class JournalSync @Inject constructor(private val store: JournalStore) {
         if (!status.value.busy) request()
     }
 
-    fun request() {
+    fun request(reconnected: Boolean = false) {
         store.scope.launch {
             val owner = try { store.owner() } catch (_: IllegalStateException) { return@launch }
             val network = context.getSystemService(ConnectivityManager::class.java)
             if (network.activeNetwork == null || (wifiOnly.value && network.isActiveNetworkMetered)) {
-                status.value = JournalStatus(owner,if (wifiOnly.value) "等待非计费网络" else "离线 · 仅查看本机数据")
+                status.value = JournalStatus(owner,if (wifiOnly.value) "等待非计费网络" else "离线 · 修改保存在本机")
+            }
+            // 合并同类请求，网络恢复时可越过退避中的任务。所有 Worker 共用同一把锁。
+            val queue = when {
+                activeQueue == "requested" || activeQueue == "online" -> "follow-up"
+                reconnected -> "online"
+                else -> "requested"
             }
             val task = OneTimeWorkRequestBuilder<JournalWorker>()
-                .setInputData(workDataOf("account" to owner))
+                .setInputData(workDataOf("account" to owner,"queue" to queue))
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL,30,TimeUnit.SECONDS).build()
-            work.enqueueUniqueWork("journal-$owner",ExistingWorkPolicy.REPLACE,task)
+            work.enqueueUniqueWork("journal-$owner-$queue",ExistingWorkPolicy.KEEP,task)
         }
     }
 
     suspend fun delete(owner: String, id: String) = withContext(Dispatchers.IO) {
-        val token = store.token()
-        check(owner == store.key(token))
-        check(dao.find(owner,id)?.operation == null)
-        check(api(token).delete(mapOf("diaryId" to id)).required())
+        store.verify(owner)
         store.database.withTransaction {
+            val row = checkNotNull(dao.find(owner,id))
+            check(row.operation == null && dao.draft(owner,id) == null)
+            dao.put(JournalDeletion(owner,id,row.version,row.body))
             dao.remove(owner,id)
-            dao.removePhotos(owner,id)
         }
         request()
+    }
+
+    private suspend fun deleteRemote(row: JournalDeletion,api: JournalApi): Boolean {
+        verifyNetwork(row.owner)
+        val conflict = try {
+            check(api.delete(row.id,row.base).required())
+            false
+        } catch (e: HttpException) {
+            if (e.code() != 409) throw e
+            true
+        }
+        store.database.withTransaction {
+            if (conflict) {
+                val record = store.parse(row.body)
+                dao.put(JournalEntry(row.owner,row.id,record.logTime.orEmpty(),record.createTime.orEmpty(),
+                    row.body,row.base,problem = "版本冲突，已取消删除"))
+            } else dao.removePhotos(row.owner,row.id)
+            dao.clear(row)
+        }
+        if (!conflict) store.media.release(row.owner,store.parse(row.body).imageUrls.orEmpty())
+        return conflict
     }
 
     private suspend fun verifyNetwork(owner: String) {
@@ -129,8 +168,8 @@ class JournalSync @Inject constructor(private val store: JournalStore) {
             for (name in write.body.imageUrls.orEmpty()) {
                 if (dao.photo(owner,name)?.downloaded == true) continue
                 verifyNetwork(owner)
-                val file = store.file(owner,name)
-                check(file.isFile) { "本地照片缺失" }
+                val file = store.media.file(owner,name)
+                check(store.media.intact(owner,name)) { "本地照片缺失或损坏" }
                 val part = MultipartBody.Part.createFormData("file",name,file.asRequestBody("application/octet-stream".toMediaType()))
                 check(api.upload(id,name,part).required() == name)
                 dao.put(JournalPhoto(owner,name,id,true))
@@ -144,55 +183,96 @@ class JournalSync @Inject constructor(private val store: JournalStore) {
         }
     }
 
-    suspend fun run(expected: String?): Boolean = lock.withLock {
+    private suspend fun uploadAndPull(owner: String,api: JournalApi): Boolean {
+        var blocked = false
+        for (row in dao.outbox(owner)) {
+            if (isConflict(row.problem)) {
+                blocked = true
+                continue
+            }
+            try { upload(owner,row.id,api) }
+            catch (e: HttpException) {
+                if (e.code() !in listOf(400,409,413,422)) throw e
+                if (e.code() == 422) dao.removePhotos(owner,row.id)
+                dao.problem(owner,row.id,when (e.code()) {
+                    409 -> DIARY_CONFLICT
+                    422 -> "服务器缺少照片，等待重新上传"
+                    413 -> "内容或照片过大"
+                    else -> "上传失败，请检查内容"
+                })
+                blocked = true
+            } catch (e: CancellationException) { throw e }
+            catch (e: IllegalStateException) { dao.problem(owner,row.id,if (e.message == "本地照片缺失或损坏") e.message else "未同步，请检查内容"); blocked = true }
+        }
+        do {
+            verifyNetwork(owner)
+            val cursor = dao.cursor(owner)
+            val page = api.changes(cursor?.seq ?: 0L,cursor?.epoch.orEmpty()).required()
+            verifyNetwork(owner)
+            store.merge(owner,page)
+        } while (page.more)
+        return blocked
+    }
+
+    private suspend fun downloadPhotos(owner: String,api: JournalApi): Boolean {
+        var missing = false
+        val photos = dao.missing(owner)
+        for ((i,photo) in photos.withIndex()) {
+            verifyNetwork(owner)
+            status.value = JournalStatus(owner,"正在下载照片 ${i+1}/${photos.size}",true)
+            try {
+                val dest = store.media.file(owner,photo.name)
+                api.download(photo.name).use { store.media.persist(it.byteStream(),dest) }
+                store.media.remember(owner,photo.name)
+                dao.put(photo.copy(downloaded = true))
+                if (i % 6 == 0 || i == photos.lastIndex) dao.photoReady(owner,photo.diary)
+            } catch (e: HttpException) {
+                if (e.code() != 404) throw e
+                missing = true
+            }
+        }
+        return missing
+    }
+
+    suspend fun run(expected: String?,queue: String?): Boolean = lock.withLock {
         val token = try { store.token() } catch (_: IllegalStateException) { return@withLock false }
         val owner = store.key(token)
         if (expected != null && expected != owner) return@withLock false
         if (network.activeNetwork == null || (wifiOnly.value && network.isActiveNetworkMetered)) {
-            status.value = JournalStatus(owner,if (wifiOnly.value) "等待非计费网络" else "离线 · 仅查看本机数据")
+            status.value = JournalStatus(owner,if (wifiOnly.value) "等待非计费网络" else "离线 · 修改保存在本机")
             return@withLock true
         }
+        activeQueue = queue.orEmpty()
         val api = api(token)
         var blocked = false
-        var missing = false
+        var deletionConflict = false
         status.value = JournalStatus(owner,"正在同步",true)
         try {
-            for (row in dao.outbox(owner)) {
-                try { upload(owner,row.id,api) }
-                catch (e: HttpException) {
-                    if (e.code() !in listOf(400,409,413,422)) throw e
-                    if (e.code() == 422) dao.removePhotos(owner,row.id)
-                    dao.problem(owner,row.id,if (e.code()==409) "版本冲突，本机内容已保留" else "上传失败，请检查内容")
-                    blocked = true
-                } catch (e: CancellationException) { throw e }
-                catch (e: IllegalStateException) { dao.problem(owner,row.id,"未同步，请检查内容"); blocked = true }
-            }
-            do {
-                verifyNetwork(owner)
-                val cursor = dao.cursor(owner)
-                val page = api.changes(cursor?.seq ?: 0L,cursor?.epoch.orEmpty()).required()
-                verifyNetwork(owner)
-                store.merge(owner,page)
-            } while (page.more)
-            val photos = dao.missing(owner)
-            for ((i,photo) in photos.withIndex()) {
-                verifyNetwork(owner)
-                status.value = JournalStatus(owner,"正在下载照片 ${i+1}/${photos.size}",true)
-                try {
-                    val dest = store.file(owner,photo.name)
-                    if (!dest.exists()) api.download(photo.name).use { store.persist(it.byteStream(),dest) }
-                    dao.put(photo.copy(downloaded = true))
-                    if (i % 6 == 0 || i == photos.lastIndex) dao.photoReady(owner,photo.diary)
-                } catch (e: HttpException) {
-                    if (e.code() != 404) throw e
-                    missing = true
+            var journalFailure: Exception? = null
+            try {
+                for (row in dao.deletions(owner)) {
+                    if (deleteRemote(row,api)) deletionConflict = true
                 }
+                blocked = uploadAndPull(owner,api)
+            } catch (e: CancellationException) { throw e }
+              catch (e: Exception) { journalFailure = e }
+            try {
+                todos.run(owner,api) { verifyNetwork(owner) }
+            } catch (e: CancellationException) { throw e }
+              catch (e: Exception) { if (journalFailure == null) journalFailure = e }
+            store.media.checkMedia(owner)
+            val missing = downloadPhotos(owner,api)
+            journalFailure?.let { throw it }
+            if (!blocked && !missing && dao.waiting(owner).first() == 0 &&
+                store.database.todos().waiting(owner).first() == 0) {
+                preferences.edit().putLong("success-$owner",System.currentTimeMillis()).apply()
             }
             status.value = JournalStatus(owner,when {
-                blocked -> "有日记未同步，点击重试"
+                deletionConflict -> "其他设备已修改日记，已取消删除"
+                blocked -> "有日记未同步，点击查看"
                 missing -> "部分照片暂不可用"
                 else -> ""
-            })
+            }, shared = false)
             false
         } catch (e: CancellationException) {
             status.value = JournalStatus(owner,"等待同步")
@@ -201,14 +281,14 @@ class JournalSync @Inject constructor(private val store: JournalStore) {
             val auth = e is HttpException && e.code() in listOf(401,403)
             status.value = JournalStatus(owner,if (auth) "登录失效，请重新登录" else "同步暂停 · 点击重试")
             !auth
-        }
+        } finally { activeQueue = "" }
     }
 }
 
 class JournalWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context,params) {
     override suspend fun doWork(): Result = try {
         val sync = (applicationContext as DiaryApplication).journalSync
-        if (sync.run(inputData.getString("account"))) Result.retry() else Result.success()
+        if (sync.run(inputData.getString("account"),inputData.getString("queue"))) Result.retry() else Result.success()
     } catch (e: CancellationException) { throw e }
       catch (_: Exception) { Result.retry() }
 }

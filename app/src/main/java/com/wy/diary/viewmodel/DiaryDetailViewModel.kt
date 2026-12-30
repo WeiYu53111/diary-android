@@ -33,13 +33,13 @@ open class DiaryDetailViewModel @Inject constructor(
             try {
                 _uiState.update { it.copy(isLoading = true) }
 
-                _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        diary = mapToDiaryDetailItem(diaryItem),
-                        errorMessage = null
-                    )
+                diaryRepository.detail(diaryItem.diaryId).collect { item ->
+                    _uiState.value = DiaryDetailUiState(isLoading = false,
+                        diary = item?.let(::mapToDiaryDetailItem),
+                        errorMessage = if (item == null) "本机没有这篇日记" else null)
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _uiState.update { 
                     it.copy(

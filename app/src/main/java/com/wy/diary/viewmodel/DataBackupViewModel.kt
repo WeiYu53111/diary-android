@@ -14,7 +14,7 @@ import com.wy.diary.data.model.ActionEvent
 import com.wy.diary.data.model.BackupFileInfo
 import com.wy.diary.data.model.BackupState
 import com.wy.diary.data.model.BackupTaskStatus
-import com.wy.diary.data.remote.BackupApi
+import com.wy.diary.data.repository.BackupRepository
 import com.wy.diary.data.repository.AppRepository
 import com.wy.diary.util.BackupFileManager
 import com.wy.diary.util.FileUtils.getFilePathFromUri
@@ -36,7 +36,7 @@ import javax.inject.Inject
 @HiltViewModel
 class DataBackupViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val backupApi: BackupApi,
+    private val backupApi: BackupRepository,
     private val appRepository: AppRepository
 ) : ViewModel() {
 

@@ -3,7 +3,7 @@ package com.wy.diary.data.di
 import com.wy.diary.data.repository.AppRepository
 import com.wy.diary.data.repository.AppRepositoryLocalImpl
 import com.wy.diary.data.repository.DiaryRepository
-import com.wy.diary.data.repository.DiaryRepositoryWithCache
+import com.wy.diary.data.repository.DiaryRepositoryImpl
 import com.wy.diary.data.repository.UserInfoRepository
 import com.wy.diary.data.repository.UserInfoRepositoryFakeImpl
 import dagger.Binds
@@ -32,7 +32,7 @@ abstract class RepositoryModule { // 如果 Module 只包含抽象的 @Binds 方
     @Singleton
     @Binds
     abstract fun bindDiaryRepository(
-        diaryRepositoryWithCache: DiaryRepositoryWithCache // 使用带缓存的Repository实现
+        repository: DiaryRepositoryImpl
     ): DiaryRepository
 
 

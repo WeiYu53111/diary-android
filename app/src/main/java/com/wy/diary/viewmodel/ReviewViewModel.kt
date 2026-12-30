@@ -4,7 +4,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.wy.diary.data.model.TodoRequest
 import com.wy.diary.data.remote.Suggestion
-import com.wy.diary.data.repository.AgendaRepository
 import com.wy.diary.data.repository.TodoRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -22,7 +21,7 @@ data class Review(
 
 @HiltViewModel
 class ReviewViewModel @Inject constructor(
-    private val agenda: AgendaRepository, private val todos: TodoRepository
+    private val todos: TodoRepository
 ) : ViewModel() {
     private val state = MutableStateFlow<Review?>(null)
     val ui = state.asStateFlow()
@@ -42,7 +41,7 @@ class ReviewViewModel @Inject constructor(
         viewModelScope.launch {
             if (s.rows == null) {
                 try {
-                    val result = agenda.suggestions(s.diary).mapIndexed { i, item -> Candidate(i, item) }
+                    val result = todos.suggestions(s.diary).mapIndexed { i, item -> Candidate(i, item) }
                     state.value = Review(s.diary, result, message = if (result.isEmpty()) "没有新的待办建议" else null)
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) {

@@ -15,7 +15,6 @@ import com.wy.diary.util.toDiaryItem
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
-import java.io.*
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -31,7 +30,7 @@ class JournalStore @Inject constructor(
     private val app: AppRepository
 ) {
     val database by lazy {
-        Room.databaseBuilder(context,JournalDatabase::class.java,"journal-v1.db").build()
+        Room.databaseBuilder(context,AppDatabase::class.java,"journal-v1.db").addMigrations(MIGRATION_1_2).build()
     }
     val dao get() = database.journal()
     val gson = Gson()
@@ -50,59 +49,14 @@ class JournalStore @Inject constructor(
     suspend fun owner() = key(token())
     suspend fun verify(owner: String) { check(owner == owner()) { "账号已切换" } }
 
-    fun file(owner: String, name: String): File {
-        require(name.matches(Regex("[0-9]{4}[A-Za-z0-9_-]{1,190}\\.[a-zA-Z0-9]{1,8}")))
-        return File(context.noBackupFilesDir, "journal/$owner/$name")
-    }
-
-    fun persist(input: InputStream, dest: File) {
-        input.use { source ->
-            val parent = checkNotNull(dest.parentFile)
-            parent.mkdirs()
-            val part = File.createTempFile("part-", ".tmp", parent)
-            try {
-                FileOutputStream(part).use { stream ->
-                    val buffer = ByteArray(65536)
-                    var total = 0L
-                    while (true) {
-                        val count = source.read(buffer)
-                        if (count < 0) break
-                        total += count
-                        check(total <= 50L * 1024 * 1024) { "照片超过 50 MB" }
-                        stream.write(buffer,0,count)
-                    }
-                    check(total > 0)
-                    stream.fd.sync()
-                }
-                check(part.renameTo(dest))
-            } finally { part.delete() }
-        }
-    }
-
-    suspend fun importPhoto(owner: String, id: String, year: String, uri: Uri): Uri = withContext(Dispatchers.IO) {
-        verify(owner)
-        val resolver = context.contentResolver
-        val ext = when (resolver.getType(uri)) {
-            "image/jpeg", null -> "jpg"
-            "image/png" -> "png"
-            "image/gif" -> "gif"
-            "image/webp" -> "webp"
-            "image/heic", "image/heif" -> "heic"
-            "image/avif" -> "avif"
-            "image/bmp" -> "bmp"
-            else -> error("不支持该照片格式")
-        }
-        val dest = file(owner,"${year}_${id}_${UUID.randomUUID()}.$ext")
-        persist(checkNotNull(resolver.openInputStream(uri)),dest)
-        Uri.fromFile(dest)
-    }
+    val media = MediaRepository(this)
 
     fun parse(text: String) = gson.fromJson(text,DiaryRecord::class.java)
 
     fun item(entry: JournalEntry): DiaryItem {
         val row = parse(entry.body)
         val paths = row.imageUrls.orEmpty().mapNotNull { name ->
-            val dest = runCatching { file(entry.owner,name) }.getOrNull()
+            val dest = runCatching { media.file(entry.owner,name) }.getOrNull()
             dest?.takeIf { it.isFile }?.let { Uri.fromFile(it).toString() }
         }
         return row.copy(imageUrls = paths).toDiaryItem().copy(
@@ -116,7 +70,7 @@ class JournalStore @Inject constructor(
 
     suspend fun save(owner: String, slot: String, record: DiaryRecord) = withContext(Dispatchers.IO) {
         verify(owner)
-        check(record.imageUrls.orEmpty().all { file(owner,it).isFile }) { "照片文件缺失" }
+        check(record.imageUrls.orEmpty().all { media.file(owner,it).isFile }) { "照片文件缺失" }
         database.withTransaction {
             val prior = dao.find(owner,record.diaryId)
             if (slot.isNotEmpty()) check(prior != null) { "日记已删除" }
@@ -127,35 +81,49 @@ class JournalStore @Inject constructor(
     }
 
     suspend fun merge(owner: String, page: JournalPage) {
+        val released = mutableListOf<String>()
         database.withTransaction {
             val previous = dao.cursor(owner)
             val reset = previous != null && previous.epoch != page.epoch
-            if (reset) dao.resetSynced(owner)
+            if (reset) {
+                dao.resetSynced(owner)
+                dao.prunePhotos(owner)
+            }
             var cursor = if (reset) 0L else previous?.seq ?: 0L
+            val removed = dao.deletions(owner).map { it.id }.toSet()
             for (change in page.changes) {
                 check(change.seq > cursor)
                 cursor = change.seq
                 val record = change.body
                 val id = record.diaryId
+                if (id in removed) continue
                 val local = dao.find(owner,id)
                 if (local?.operation != null) {
-                    if (change.deleted) dao.problem(owner,id,"服务器已删除，本机内容已保留")
+                    if (change.deleted) dao.problem(owner,id,DIARY_REMOVED)
                     continue
                 }
                 if (local != null && local.version > change.seq) continue
                 dao.removePhotos(owner,id)
                 if (change.deleted) {
+                    if (local != null) released.addAll(parse(local.body).imageUrls.orEmpty())
                     dao.remove(owner,id)
                     continue
                 }
-                dao.put(JournalEntry(owner,id,record.logTime.orEmpty(),record.createTime.orEmpty(),
-                    gson.toJson(record),change.seq))
-                for (name in record.imageUrls.orEmpty()) {
-                    val dest = runCatching { file(owner,name) }.getOrNull() ?: continue
-                    dao.put(JournalPhoto(owner,name,id,dest.isFile))
-                }
+                insertRemote(owner,change)
             }
             dao.put(JournalCursor(owner,page.epoch,cursor))
+        }
+        media.release(owner,released)
+    }
+
+    internal suspend fun insertRemote(owner: String,change: JournalChange) {
+        val record = change.body
+        val id = record.diaryId
+        dao.put(JournalEntry(owner,id,record.logTime.orEmpty(),record.createTime.orEmpty(),
+            gson.toJson(record),change.seq))
+        for (name in record.imageUrls.orEmpty()) {
+            val dest = runCatching { media.file(owner,name) }.getOrNull() ?: continue
+            dao.put(JournalPhoto(owner,name,id,dest.isFile))
         }
     }
 }

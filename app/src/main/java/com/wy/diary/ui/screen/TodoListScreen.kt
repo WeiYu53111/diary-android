@@ -40,7 +40,8 @@ fun TodoListScreen(
     onNavigateToEdit: (TodoItem) -> Unit,
     onSource: (DiaryItem) -> Unit,
     onNavigateToWrite: () -> Unit,
-    onNavigateToHistory: () -> Unit
+    onNavigateToHistory: () -> Unit,
+    onSync: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
     LaunchedEffect(Unit) {
@@ -54,14 +55,14 @@ fun TodoListScreen(
         }
     }
     AgendaContent(state, viewModel, onNavigateToCreate, onNavigateToEdit,
-        onSource, onNavigateToWrite, onNavigateToHistory)
+        onSource, onNavigateToWrite, onNavigateToHistory,onSync)
 }
 
 @Composable
 private fun AgendaContent(
     s: AgendaState, vm: TodoListViewModel? = null,
     create: (String, String?) -> Unit = { _, _ -> }, edit: (TodoItem) -> Unit = {},
-    source: (DiaryItem) -> Unit = {}, write: () -> Unit = {}, history: () -> Unit = {}
+    source: (DiaryItem) -> Unit = {}, write: () -> Unit = {}, history: () -> Unit = {},onSync: () -> Unit = {}
 ) = JournalTheme { dark ->
     val colors = MaterialTheme.colorScheme
     val snack = remember { SnackbarHostState() }
@@ -157,8 +158,8 @@ private fun AgendaContent(
                 }
             }
             if (s.loading || s.writing) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
-            if (s.error != null || s.offline) {
-                TextButton({ vm?.refresh() }) { Text((s.error ?: "离线快照") + " · 重试") }
+            if (s.error != null || s.syncMessage != null) {
+                TextButton({ if (s.error != null) vm?.refresh() else onSync() }) { Text(s.error ?: s.syncMessage.orEmpty()) }
             }
             if (s.rows.isEmpty() && !s.loading && s.error == null) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

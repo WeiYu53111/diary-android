@@ -33,8 +33,7 @@ fun DiaryHistoryScreen(
     onWriteClick: () -> Unit,
     onBackupClick: () -> Unit,
     onNavigateToTodo: () -> Unit,
-    unmetered: Boolean = false,
-    onNetworkChange: (Boolean) -> Unit = {}
+    onSync: () -> Unit = {}
 ) = JournalTheme { dark ->
     val scroll = rememberLazyListState()
     val loadMore by rememberUpdatedState(onLoadMore)
@@ -57,21 +56,7 @@ fun DiaryHistoryScreen(
                 Icon(Icons.Outlined.History, null, Modifier.size(23.dp), tint = colors.primary)
                 Spacer(Modifier.width(9.dp))
                 Text("日记回顾", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                var settings by remember { mutableStateOf(false) }
-                IconButton(onClick = { settings = true }) { Icon(Icons.Outlined.Sync, "同步设置") }
-                if (settings) AlertDialog(onDismissRequest = { settings = false },
-                    title = { Text("日记同步") },
-                    text = {
-                        Column {
-                            Text(uiState.syncMessage.ifBlank { "日记保存在本机，联网后后台同步正文和照片。" })
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("仅使用非计费网络", Modifier.weight(1f))
-                                Switch(checked = unmetered, onCheckedChange = onNetworkChange)
-                            }
-                        }
-                    },
-                    confirmButton = { TextButton({ onRefresh(); settings = false }) { Text("立即同步") } },
-                    dismissButton = { TextButton({ settings = false }) { Text("关闭") } })
+                IconButton(onClick = onSync) { Icon(Icons.Outlined.Sync, "同步管理") }
                 TextButton(onClick = onBackupClick) {
                     Icon(Icons.Outlined.Backup, null, Modifier.size(19.dp))
                     Spacer(Modifier.width(6.dp))
@@ -79,7 +64,7 @@ fun DiaryHistoryScreen(
                 }
             }
             if (uiState.syncMessage.isNotBlank()) {
-                TextButton(onClick = onRefresh) { Text(uiState.syncMessage) }
+                TextButton(onClick = onSync) { Text(uiState.syncMessage) }
             }
             if (uiState.loadFailed && uiState.retryRefresh && entries.isNotEmpty()) {
                 TextButton(onClick = onRefresh) { Text("刷新失败，点击重试") }

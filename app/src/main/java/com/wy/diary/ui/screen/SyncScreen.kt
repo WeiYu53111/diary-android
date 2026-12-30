@@ -19,8 +19,9 @@ import java.text.DateFormat
 import java.util.Date
 
 @Composable
-fun SyncHost(vm: SyncViewModel,content: @Composable (() -> Unit) -> Unit) {
-    var visible by rememberSaveable { mutableStateOf(false) }
+fun SyncHost(vm: SyncViewModel,openInitially: Boolean = false,content: @Composable (() -> Unit) -> Unit) {
+    var visible by rememberSaveable { mutableStateOf(openInitially) }
+    LaunchedEffect(visible) { if (visible) vm.refreshConnection() }
     var local by rememberSaveable { mutableStateOf(false) }
     val damaged by vm.damaged.collectAsState()
     val restored by vm.restored.collectAsState()
@@ -34,6 +35,7 @@ fun SyncHost(vm: SyncViewModel,content: @Composable (() -> Unit) -> Unit) {
     }
     JournalTheme {
         val panel by vm.panel.collectAsState()
+        val paired by vm.paired.collectAsState()
         val state by vm.review.collectAsState()
         val network by vm.wifi.collectAsState()
         val view = state.comparison?.takeIf { it.owner == panel?.owner }
@@ -62,10 +64,10 @@ fun SyncHost(vm: SyncViewModel,content: @Composable (() -> Unit) -> Unit) {
                     else -> LazyColumn(Modifier.widthIn(max = 720.dp).fillMaxWidth(),
                         contentPadding = PaddingValues(20.dp,8.dp,20.dp,32.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        item {
+                        if (paired) item {
                             Card(colors = CardDefaults.cardColors(containerColor = colors.primaryContainer)) {
                                 Column(Modifier.fillMaxWidth().padding(20.dp),verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    Text(data.status.text.ifBlank {
+                                    Text(if (vm.paused(data.owner)) "仅本机 · 确认合并后开始同步" else data.status.text.ifBlank {
                                         if (data.diaries + data.todos + data.photos > 0) "等待同步" else "本机暂无待同步项目"
                                     },style = MaterialTheme.typography.titleMedium)
                                     if (data.status.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -81,20 +83,11 @@ fun SyncHost(vm: SyncViewModel,content: @Composable (() -> Unit) -> Unit) {
                             }
                         }
                         item {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (paired) Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("仅使用非计费网络",Modifier.weight(1f))
                                 Switch(network,vm::network)
                             }
-                            var confirmSync by remember(data.owner) { mutableStateOf(false) }
-                            if (vm.paused(data.owner)) {
-                                Button({ confirmSync = true },Modifier.fillMaxWidth()) { Text("启用服务器同步") }
-                                if (confirmSync) AlertDialog(
-                                    onDismissRequest = { confirmSync = false },
-                                    title = { Text("启用服务器同步？") },
-                                    text = { Text("将与本应用配置的服务器账号核对记录，并上传本机新增内容和照片。请确认目标账号和服务器无误。") },
-                                    confirmButton = { TextButton({ confirmSync = false; vm.resume(data.owner) }) { Text("启用") } },
-                                    dismissButton = { TextButton({ confirmSync = false }) { Text("取消") } })
-                            } else Button(vm::retry,Modifier.fillMaxWidth(),enabled = !data.status.busy) { Text("立即同步") }
+                            ServerSettings(vm,data)
                             OutlinedButton({ local = true },Modifier.fillMaxWidth()) { Text("本机备份与恢复") }
                         }
                         state.message?.let { item { Text(it,color = colors.primary) } }

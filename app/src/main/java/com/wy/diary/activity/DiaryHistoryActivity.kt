@@ -45,7 +45,7 @@ class DiaryHistoryActivity : ComponentActivity() {
                             (android.os.SystemClock.elapsedRealtime() - started))
                     }
                 }
-                com.wy.diary.ui.screen.SyncHost(syncCenter) { openSync ->
+                com.wy.diary.ui.screen.SyncHost(syncCenter,intent.getBooleanExtra("show_sync",false)) { openSync ->
                     DiaryHistoryScreen(
                         uiState = uiState,
                         onSync = openSync,

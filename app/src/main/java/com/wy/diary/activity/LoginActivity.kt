@@ -1,6 +1,5 @@
 package com.wy.diary.activity
 
-import android.app.ActivityOptions
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -14,14 +13,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.lifecycle.lifecycleScope
-import com.wy.diary.R
 import com.wy.diary.ui.theme.DiaryAndroidTheme
 import com.wy.diary.ui.screen.LoginScreen
 import com.wy.diary.viewmodel.LoginViewModel
 import com.wy.diary.util.AnimationUtils
 import dagger.hilt.android.AndroidEntryPoint
-import kotlinx.coroutines.launch
 
 @AndroidEntryPoint
 class LoginActivity : ComponentActivity() {
@@ -31,12 +27,6 @@ class LoginActivity : ComponentActivity() {
     
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        
-        // 使用 lifecycleScope 异步检查登录状态
-//        lifecycleScope.launch {
-//            viewModel.checkLoginStatus() // 调用无参数的检查方法，它会更新 uiState
-//            // 不在这里直接导航，而是让 LaunchedEffect 监听状态变化
-//        }
         
         enableEdgeToEdge()
         setContent {
@@ -49,10 +39,9 @@ class LoginActivity : ComponentActivity() {
                     
                     LoginScreen(
                         uiState = uiState,
-                        importButton = { com.wy.diary.ui.screen.ArchiveButton(syncViewModel) },
-                        onLoginClick = { viewModel.performWeChatLogin() },
-                        onTermsClick = { viewModel.openTermsOfService() },
-                        onPrivacyClick = { viewModel.openPrivacyPolicy() }
+                        importButton = { com.wy.diary.ui.screen.ArchiveButton(syncViewModel,!uiState.isLoading) },
+                        onOffline = viewModel::startOffline,
+                        onLoginClick = viewModel::pair
                     )
                     
                     // 监听登录状态，登录成功后跳转
@@ -72,6 +61,13 @@ class LoginActivity : ComponentActivity() {
     private fun navigateToMainActivity() {
         // 创建 Intent
         val intent = Intent(this, WriteActivity::class.java)
+
+        if (viewModel.justPaired) {
+            val settings = Intent(this, DiaryHistoryActivity::class.java).putExtra("show_sync",true)
+            startActivities(arrayOf(intent,settings))
+            finish()
+            return
+        }
 
         // 登录成功后使用缩放淡入动画，给用户更好的体验
         AnimationUtils.startActivityWithAnimation(

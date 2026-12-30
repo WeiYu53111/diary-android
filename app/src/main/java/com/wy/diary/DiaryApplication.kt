@@ -19,7 +19,6 @@ class DiaryApplication : Application() {
         Coil.setImageLoader(ImageLoaderFactory.getInstance(this))
         
         snapshots.schedule()
-        journalSync.periodic()
         journalSync.monitor()
     }
 }

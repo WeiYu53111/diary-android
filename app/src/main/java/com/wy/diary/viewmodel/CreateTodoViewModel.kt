@@ -156,7 +156,7 @@ class CreateTodoViewModel @Inject constructor(
             try {
                 _uiState.value = currentState.copy(isSaving = true, errorMessage = null)
 
-                if (appRepository.getToken().isBlank()) {
+                if (!appRepository.getLoginStatus()) {
                     _uiState.value = currentState.copy(
                         isSaving = false,
                         errorMessage = "用户未登录"

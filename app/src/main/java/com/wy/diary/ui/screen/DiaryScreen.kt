@@ -83,7 +83,7 @@ fun DiaryScreen(
                     ) {
                         Icon(Icons.Outlined.AutoStories, null, tint = colors.primary, modifier = Modifier.size(23.dp))
                         Spacer(Modifier.width(9.dp))
-                        Text(if (uiState.editing) "待同步日记" else "今日日记", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(if (uiState.editing) "编辑日记" else "今日日记", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.weight(1f))
                         IconToggleButton(checked = ruled, onCheckedChange = { ruled = it }) {
                             Icon(if (ruled) Icons.Outlined.Subject else Icons.Outlined.CropSquare,

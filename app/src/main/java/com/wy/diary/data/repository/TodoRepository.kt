@@ -45,7 +45,8 @@ class TodoRepositoryImpl @Inject constructor(
         val rows = dao.page(owner,view.name,day,important,term,limit).distinctUntilChanged().map { list ->
             list.map { store.gson.fromJson(it,TodoItem::class.java) }
         }
-        val status = combine(dao.waiting(owner),dao.issue(owner),sync.status) { waiting,issue,state ->
+        val status = combine(dao.waiting(owner),dao.issue(owner),sync.status,sync.enabledOwner) { waiting,issue,state,active ->
+            if (active != owner) return@combine null
             issue ?: when {
                 waiting > 0 -> "$waiting 项待同步"
                 state.owner == owner && !state.busy && state.shared -> state.text.ifBlank { null }

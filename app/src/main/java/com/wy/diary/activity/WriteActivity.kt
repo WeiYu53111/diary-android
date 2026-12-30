@@ -19,7 +19,6 @@ import com.wy.diary.R
 import com.wy.diary.ui.screen.DiaryScreen
 import com.wy.diary.ui.theme.DiaryAndroidTheme
 import com.wy.diary.viewmodel.DiaryViewModel
-import com.wy.diary.viewmodel.LoginViewModel
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 import com.wy.diary.util.AnimationUtils
@@ -31,8 +30,6 @@ class WriteActivity : ComponentActivity() {
     // 创建一个共享的 ViewModel
     private val diaryViewModel: DiaryViewModel by viewModels()
 
-    // 创建一个共享的 ViewModel
-    private val loginViewModel: LoginViewModel by viewModels()
 
     // 定义照片选择启动器
     private lateinit var photoPickerLauncher: ActivityResultLauncher<PickVisualMediaRequest>

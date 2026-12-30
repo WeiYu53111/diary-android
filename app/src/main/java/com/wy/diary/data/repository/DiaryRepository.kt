@@ -93,17 +93,20 @@ class DiaryRepositoryImpl @Inject constructor(
                     }
                     val item = cached?.second ?: store.item(row)
                     if (item.syncLabel == null) next[row.id] = cached ?: (row.version to item)
-                    if (row.id in edits) item.copy(pendingSync = true, syncLabel = "有本地草稿") else item
+                    if (row.id in edits) item.copy(pendingSync = true, canDiscardLocal = false, syncLabel = "有本地草稿") else item
                 }
                 previous = next
                 items
             }.collect { emit(it) }
         }
-        return combine(list,dao.count(account),dao.waiting(account),sync.status) { rows,total,waiting,current ->
+        return combine(list,dao.count(account),dao.waiting(account),sync.status,sync.enabledOwner) { rows,total,waiting,current,active ->
+            val local = active != account
             val status = current.takeIf { it.owner == account }
-            DiaryHistoryUIState(diaryItems = rows,totalCount = total,
+            DiaryHistoryUIState(diaryItems = if (!local) rows else rows.map {
+                if (it.syncLabel == "等待同步") it.copy(syncLabel = null) else it
+            },totalCount = total,
                 hasMoreData = total > rows.size,
-                syncMessage = listOfNotNull(
+                syncMessage = if (local) "" else listOfNotNull(
                     if (waiting > 0) "$waiting 篇待同步" else null,
                     status?.text?.takeIf { it.isNotEmpty() }
                 ).joinToString(" · "))

@@ -14,6 +14,11 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.wy.diary.data.model.DiaryRecord
 import com.wy.diary.data.model.TodoItem
 import com.wy.diary.data.repository.AppRepository
+import com.wy.diary.data.repository.accountKey
+import com.wy.diary.data.repository.ensureProfile
+import com.wy.diary.data.repository.localId
+import com.wy.diary.data.repository.loggedIn
+import androidx.datastore.preferences.core.mutablePreferencesOf
 import com.wy.diary.sync.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
@@ -40,11 +45,10 @@ class LocalSnapshotsTest {
         override fun getNoBackupFilesDir() = dir
     }
     private val user = object : AppRepository {
+        override suspend fun getToken() = error("本机读取不应访问网络凭据")
         private val token = UUID.randomUUID().toString()
         override suspend fun getLoginStatus() = true
-        override suspend fun getToken() = token
-        override suspend fun saveToken(value: String) {}
-        override suspend fun saveLoginStatus(value: Boolean) {}
+        override suspend fun localIdentity() = accountKey("test",token)
     }
     private fun service(store: JournalStore) =
         LocalSnapshots(store,JournalSync(store,TodoSyncHandler(store)))
@@ -253,7 +257,7 @@ class LocalSnapshotsTest {
         val task = TodoItem(UUID.randomUUID().toString(),"test",createTime = "",updateTime = "",
             sourceDiaryId = id,sourceType = "DIARY")
         val second = JournalStore(context,object : AppRepository by user {
-            override suspend fun getToken() = "other-account"
+            override suspend fun localIdentity() = accountKey("test","other-account")
         })
         val zip = File(dir,"portable.zip")
         try {
@@ -476,6 +480,107 @@ class LocalSnapshotsTest {
             assertEquals(1L,attempts.last().base)
             assertEquals("later",dao.find(owner,"target")!!.item().title)
             assertTrue(dao.pending(owner).isEmpty())
+        } finally { store.database.close(); dir.deleteRecursively() }
+    }
+
+    @Test fun discardLocalDiaryDoesNotQueueServerDeletion(): Unit = runBlocking(Dispatchers.IO) {
+        val store = JournalStore(context,user)
+        val sync = JournalSync(store,TodoSyncHandler(store))
+        val owner = store.owner()
+        try {
+            val record = DiaryRecord("entry","2026-12-30","","","local",emptyList(),"","")
+            store.save(owner,"",record)
+            val saved = store.dao.find(owner,"entry")!!
+            assertTrue(store.item(saved).canDiscardLocal)
+            store.dao.put(saved.copy(sending = "request"))
+            assertTrue(runCatching { sync.delete(owner,"entry") }.isFailure)
+            store.dao.put(saved)
+            store.dao.put(JournalDraft(owner,"entry",saved.body))
+            assertTrue(runCatching { sync.delete(owner,"entry") }.isFailure)
+            store.dao.discard(owner,"entry")
+            sync.delete(owner,"entry")
+            assertNull(store.dao.find(owner,"entry"))
+            assertTrue(store.dao.deletions(owner).isEmpty())
+        } finally { store.database.close(); dir.deleteRecursively() }
+    }
+
+    @Test fun legacyStorageRemainsReadableAfterAddressChange(): Unit = runBlocking(Dispatchers.IO) {
+        val legacy = accountKey("original","old-user")
+        val original = JournalStore(context,object : AppRepository by user {
+            override suspend fun localIdentity() = legacy
+        })
+        val record = DiaryRecord("entry","2026-12-30","","","legacy",listOf("2026_sample.jpg"),"","")
+        val row = JournalEntry(legacy,"entry","2026-12-30","",original.gson.toJson(record),
+            operation = "edit",sending = original.gson.toJson(JournalWrite(0,"old",record)))
+        val task = LocalTodo.from(legacy,TodoItem("task","keep",createTime = "",updateTime = ""))
+            .copy(operation = "queued")
+        val name = "2026_sample.jpg"
+        val file = original.media.file(legacy,name)
+        original.media.persist("legacy-photo".byteInputStream(),file)
+        original.media.remember(legacy,name)
+        original.dao.put(JournalPhoto(legacy,name,row.id,true))
+        original.dao.put(row)
+        original.dao.put(JournalDraft(legacy,"",row.body))
+        original.dao.put(JournalCursor(legacy,"original",17))
+        original.dao.put(JournalDeletion(legacy,"old-delete",7,row.body))
+        original.database.todos().put(task)
+        val snapshot = checkNotNull(service(original).save(legacy))
+        original.database.close()
+
+        val prefs = mutablePreferencesOf(loggedIn to true,localId to "old-user")
+        prefs.ensureProfile("original")
+        val reopened = JournalStore(context,object : AppRepository by user {
+            override suspend fun localIdentity() = prefs.ensureProfile("changed").storageKey
+        })
+        try {
+            val owner = reopened.owner()
+            assertEquals(row,reopened.dao.find(owner,row.id))
+            assertEquals(task,reopened.database.todos().find(owner,task.id))
+            assertEquals(row.body,reopened.dao.draft(owner,"")!!.body)
+            assertEquals(17L,reopened.dao.cursor(owner)!!.seq)
+            assertEquals(7L,reopened.dao.deletions(owner).single().base)
+            assertEquals("legacy-photo",reopened.media.file(owner,name).readText())
+            assertTrue(service(reopened).list(owner).any { it.id == snapshot.id })
+        } finally { reopened.database.close(); dir.deleteRecursively() }
+    }
+
+    @Test fun switchDropsOnlyOldRemoteMetadata(): Unit = runBlocking(Dispatchers.IO) {
+        val store = JournalStore(context,user)
+        val owner = store.owner()
+        val dao = store.dao
+        val todos = store.database.todos()
+        val entry = JournalEntry(owner,"one","2026-12-30","","body",11,"queued","old","conflict")
+        val todo = LocalTodo.from(owner,TodoItem("task","keep",createTime = "",updateTime = ""))
+            .copy(serverId = 23,version = 7,sending = "old")
+        try {
+            dao.put(entry)
+            dao.put(entry.copy(owner = "another"))
+            dao.put(JournalDraft(owner,"","draft"))
+            dao.put(JournalPhoto(owner,"2026_image.jpg","one",true))
+            dao.put(JournalDeletion(owner,"removed",9,"hidden"))
+            dao.put(JournalCursor(owner,"diary",9))
+            dao.put(JournalCursor("todo:$owner","todo",11))
+            todos.put(todo)
+            todos.put(todo.copy(id = "deleted",deleted = true))
+            store.database.withTransaction { resetRemoteState(store.database.openHelper.writableDatabase,owner) }
+            val next = dao.find(owner,"one")!!
+            assertEquals(entry.body,next.body)
+            assertNull(next.sending)
+            assertNull(next.problem)
+            assertEquals(0L,next.version)
+            assertTrue(next.operation!!.startsWith(IMPORT_PREFIX))
+            assertEquals("draft",dao.draft(owner,"")!!.body)
+            assertEquals("old",dao.find("another","one")!!.sending)
+            assertNull(dao.photo(owner,"2026_image.jpg"))
+            assertTrue(dao.deletions(owner).isEmpty())
+            assertNull(dao.cursor(owner))
+            assertNull(dao.cursor("todo:$owner"))
+            assertNull(todos.find(owner,"deleted"))
+            val restored = todos.find(owner,"task")!!
+            assertEquals(todo.body,restored.body)
+            assertNull(restored.sending)
+            assertNull(restored.serverId)
+            assertEquals(0L,restored.version)
         } finally { store.database.close(); dir.deleteRecursively() }
     }
 }

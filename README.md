@@ -21,11 +21,10 @@
    test -f local.properties || cp local.properties.template local.properties
    ```
 
-2. 按实际环境填写以下属性。示例中的路径和令牌需要替换，服务地址只写协议、主机和端口。
+2. 按实际环境填写以下属性。示例路径需要替换，服务地址只写协议、主机和端口。
 
    ```properties
    sdk.dir=/path/to/your/android/sdk
-   dev.open.id=replace_with_your_android_appid
    api.debug.url=http://10.0.2.2:7080
    api.release.url=https://api.example.com
    ```
@@ -37,11 +36,17 @@
    ./gradlew :app:installDebug
    ```
 
-Debug 包输出到 `app/build/outputs/apk/debug/app-debug.apk`。配置会在构建时写入 App，修改后需要重新构建并安装。不要提交 `local.properties` 或分发含个人令牌的 APK。
+Debug 包输出到 `app/build/outputs/apk/debug/app-debug.apk`。配置会在构建时写入 App，修改后需要重新构建并安装。不要提交 `local.properties`。
+
+## 离线开始
+
+全新安装点「直接开始记录」即可写日记、查看历史、管理待办，无需服务器或网络。卸载前请从「历史 → 同步管理 → 本机备份与恢复」导出 ZIP。需要同步时，选择「历史 → 同步管理 → 连接我的服务器」，输入地址并点「测试连接」，配对后核对地址、账号和两端数据，再点「预览并启用同步 → 确认合并」。只完成配对不会自动上传离线空间里的记录。
 
 ## 登录与联调
 
-先按[服务端 README](https://github.com/WeiYu53111/diary-server#首次部署)启动服务。当前登录页显示「微信一键登录」，[登录代码](app/src/main/java/com/wy/diary/viewmodel/LoginViewModel.kt)使用 `dev.open.id` 作为固定令牌，须与服务端 `.env` 中的 `ANDROID_APPID` 一致。Release 读取 `api.release.url`，当前登录流程仍读取 `DEV_OPEN_ID`，只设置 `prod.open.id` 不会切换登录账号。
+1. 按[设备授权与升级指南](https://github.com/WeiYu53111/diary-server/blob/main/docs/android-auth.md)准备服务端。v0.3 用户保持原服务地址与服务器端账号标识，先备份再原地升级。新版不再读取 `dev.open.id` 或 `prod.open.id`。
+2. 在服务器仓库执行 `python3 scripts/device.py pair`，记录设备编号，在 App 登录页粘贴一次性配对码。已登录设备在「历史 → 同步管理」配对。每台设备单独生成一个码，10 分钟内有效。
+3. 配对后设备凭据由 Android Keystore 密钥加密保存。初始授权 90 天，剩余 30 天内的有效请求（含后台同步）会自动续至 90 天。超期或撤销后仍可离线使用，重新配对保留原本机数据。丢失手机可在服务器执行 `python3 scripts/device.py list` 核对编号，用 `python3 scripts/device.py revoke 编号` 撤销。撤销不会擦除手机上的本机内容。
 
 | 访问位置 | 默认或示例地址 |
 | --- | --- |
@@ -51,8 +56,16 @@ Debug 包输出到 `app/build/outputs/apk/debug/app-debug.apk`。配置会在构
 
 - 设备上的 `localhost` 指向设备自身。修改过服务端 `SERVER_PORT` 时同步修改 URL 中的端口。
 - [网络配置](app/src/main/res/xml/network_security_config.xml)已允许模拟器地址使用 HTTP。真机遇到 `CLEARTEXT` 错误时，按[联调指南](https://github.com/WeiYu53111/diary-server/blob/main/docs/android-local-docker.md)仅在 Debug 配置中放行对应主机。正式服务使用 HTTPS。
-- 在设备浏览器打开服务地址下的 `/api/db/diary/list`，未登录时返回 401 表示已到达认证入口。App 登录后仍返回 401 时，核对两端令牌，重新构建并退出后登录。
-- 本机数据按服务器地址和登录凭据隔离。换地址或换令牌前先导出备份。切换后看到空列表时，先核对原配置，避免清除应用数据。
+- 在设备浏览器打开服务地址下的 `/api/db/diary/list`，未登录时返回 401 表示已到达认证入口。App 登录后仍返回 401 时，核对授权状态并在同步管理中重新配对。
+- 本机空间有独立的 UUID。在 App 内指定的服务器地址独立于构建默认值。旧版迁移遇到地址不一致时暂停同步。正式版只接受 HTTPS。
+- 更换服务器前先同步并下载原图，导出 ZIP。从「历史 → 同步管理 → 解除绑定或更换服务器」备份并解绑，再连接新地址并预览合并。预览按记录 ID 比对，照片按引用计数。确认前如数据变化需重新预览。草稿不上传。
+- 解绑保留本机内容和服务器数据，清除旧同步进度及待删除指令。未下载的照片无法迁移。离线解绑后请在原服务器手动撤销旧设备。恢复旧绑定的快照后同步保持暂停。
+
+## 本机身份与升级
+
+- 从 v0.3 首次升级请保持原服务地址，使用同一签名覆盖安装。新版保留原 Room 分区、照片与快照目录，并将本机空间和服务端账号分开管理。不要清除旧应用数据。
+- 新装直接记录、离线导入、配对共用同一空间。纯本地模式不调度服务器同步，自动快照仍然可用。删除从未发送的新日记不会向服务器发送删除指令。
+- 多个旧空间不会自动合并。首次升级若有多个旧空间，请先确认使用的是目标空间的原地址。详见[迁移规则](https://github.com/WeiYu53111/diary-server/blob/main/docs/diary-sync.md#本机身份与升级)。
 
 ## 离线使用与同步
 
@@ -68,7 +81,7 @@ Debug 包输出到 `app/build/outputs/apk/debug/app-debug.apk`。配置会在构
 1. 旧手机打开「历史 → 同步管理 → 本机备份与恢复」，点「立即备份」，核对日记、待办、草稿和缺图提示，再点「导出」。
 2. 将 ZIP 安全传到新手机。首次安装可在登录页选择「离线导入 ZIP」，无需联网。已有账号从「本机备份与恢复」进入。
 3. 核对预览中的日期、数量和账号。默认合并跳过重复内容，冲突另存副本。已登录时也可选择完整恢复，确认后先生成保护快照，再替换当前账号的本机数据。
-4. 检查历史、草稿和照片。**导入后服务器同步保持暂停**，联网也不会自动上传。确认目标账号和服务器正确后，到「历史 → 同步管理 → 启用服务器同步」。
+4. 检查历史、草稿和照片。**导入后服务器同步保持暂停**，联网也不会自动上传。确认目标账号和服务器正确后，到「历史 → 同步管理」完成配对，再点「预览并启用同步 → 确认合并」。
 
 本机快照随卸载或清除应用数据一起删除。导出的 **ZIP 未加密**，请保存在受保护的位置。只导入可信来源的本机快照（schema 2），缺失的原图无法从 ZIP 恢复。核对完成前保留旧手机和原始备份。
 

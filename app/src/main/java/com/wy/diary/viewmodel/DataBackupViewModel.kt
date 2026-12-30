@@ -305,7 +305,8 @@ class DataBackupViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 // 构建下载 URL
-                val baseUrl = getBaseUrl()
+                val session = checkNotNull(appRepository.session()) { "请先配对服务器" }
+                val baseUrl = session.server
                 val downloadUrl = "${baseUrl}/api/backup/download/${taskId}"
                 
                 Log.d("DataBackupViewModel", "准备下载文件: $downloadUrl")
@@ -316,7 +317,7 @@ class DataBackupViewModel @Inject constructor(
                 }
                 
                 // 获取认证 token
-                val authToken = getAuthToken()
+                val authToken = session.token
                 val headers = mutableMapOf<String, String>()
                 if (authToken.isNotEmpty()) {
                     headers["Authorization"] = "Bearer $authToken"
@@ -325,7 +326,7 @@ class DataBackupViewModel @Inject constructor(
                 // 从网络下载并写入所选位置
                 context.contentResolver.openOutputStream(uri)?.use { outputStream ->
                     // 创建网络请求
-                    val client = OkHttpClient.Builder().build()
+                    val client = OkHttpClient.Builder().followRedirects(false).build()
                     val request = okhttp3.Request.Builder()
                         .url(downloadUrl)
                         .apply {
@@ -665,21 +666,6 @@ class DataBackupViewModel @Inject constructor(
      */
     fun clearPermissionEvent() {
         _permissionEvent.value = null
-    }
-    
-    /**
-     * 获取基础 URL
-     */
-    private fun getBaseUrl(): String {
-        // 可以从BuildConfig或其他配置获取
-        return com.wy.diary.BuildConfig.API_BASE_URL 
-    }
-    
-    /**
-     * 获取认证 token
-     */
-    private suspend fun getAuthToken(): String {
-        return appRepository.getToken()
     }
     
     /**

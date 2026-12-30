@@ -55,10 +55,9 @@ class HistoryTest {
     @Test fun oneIdentityLookupForAnEntirePhotoPage() = runBlocking {
         var calls = 0
         val app = object : AppRepository {
-            override suspend fun getToken(): String { calls++; return "example" }
+            override suspend fun getToken() = error("本机读取不应访问网络凭据")
+            override suspend fun localIdentity(): String { calls++; return "example" }
             override suspend fun getLoginStatus() = true
-            override suspend fun saveLoginStatus(value: Boolean) {}
-            override suspend fun saveToken(value: String) {}
         }
         val type = DiaryService::class.java
         val service = Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, _, _ -> error("Unexpected HTTP request") } as DiaryService

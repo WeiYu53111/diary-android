@@ -45,7 +45,6 @@ class SyncCenter @Inject constructor(private val store: JournalStore,private val
     val wifi get() = sync.wifiOnly
     fun wifiOnly(value: Boolean) = sync.wifi(value)
     fun paused(owner: String) = sync.isPaused(owner)
-    fun resume(owner: String) = sync.resume(owner)
     fun refresh() = sync.request(reconnected = true)
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)

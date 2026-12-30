@@ -14,7 +14,7 @@ class DiaryRepositoryHttpImpl constructor(
             if (urls.isNullOrEmpty() || urls.all { it.isAbsoluteImage() }) row
             else {
                 if (prefix == null) {
-                    prefix = "${RetrofitClient.BASE_URL}${RetrofitClient.IMAGE_API_PREFX}?id=${appRepository.getToken()}&file="
+                    prefix = "${RetrofitClient.BASE_URL}${RetrofitClient.IMAGE_API_PREFX}?id=${appRepository.localIdentity()}&file="
                 }
                 row.copy(imageUrls = urls.map { if (it.isAbsoluteImage()) it else "$prefix$it" })
             }

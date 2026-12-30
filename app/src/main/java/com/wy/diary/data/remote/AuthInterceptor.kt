@@ -14,18 +14,13 @@ class AuthInterceptor @Inject constructor(
     
     override fun intercept(chain: Interceptor.Chain): Response {
         val originalRequest = chain.request()
-        
-        // 使用 runBlocking 获取token (仅在拦截器中这样使用)
-        val token = runBlocking { appRepository.getToken() }
-        
-        val newRequest = if (token.isNotEmpty()) {
-            originalRequest.newBuilder()
-                .header("Authorization", "Bearer $token")
-                .build()
-        } else {
-            originalRequest
-        }
-        
-        return chain.proceed(newRequest)
+        val session = runBlocking { appRepository.session() }
+            ?: throw java.io.IOException("请先配对服务器")
+        val path = originalRequest.url.encodedPath
+        val query = originalRequest.url.encodedQuery?.let { "?$it" }.orEmpty()
+        return chain.proceed(originalRequest.newBuilder()
+            .url(session.server + path + query)
+            .header("Authorization","Bearer ${session.token}")
+            .build())
     }
 }

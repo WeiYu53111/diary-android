@@ -55,7 +55,7 @@ fun DiaryCard(
                     style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant,
                     modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Box {
-                    if (!diary.pendingSync) IconButton(onClick = { menu = true }) {
+                    if (!diary.pendingSync || diary.canDiscardLocal) IconButton(onClick = { menu = true }) {
                         Icon(Icons.Outlined.MoreHoriz, "更多操作", tint = colors.onSurfaceVariant)
                     }
                     if (menu) DropdownMenu(expanded = true, onDismissRequest = { menu = false }) {

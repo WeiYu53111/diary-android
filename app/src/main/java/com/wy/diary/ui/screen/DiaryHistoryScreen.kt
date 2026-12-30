@@ -83,7 +83,7 @@ fun DiaryHistoryScreen(
                                     uiState.isLoading || uiState.isRefreshing -> CircularProgressIndicator()
                                     uiState.syncMessage.isNotBlank() -> {
                                         Text("本机暂时没有日记")
-                                        Text("首次使用请连接服务器同步历史记录", style = MaterialTheme.typography.bodySmall)
+                                        Text("写下第一篇日记，或从备份恢复", style = MaterialTheme.typography.bodySmall)
                                         TextButton(onClick = onWriteClick) { Text("写日记") }
                                     }
                                     uiState.loadFailed -> {

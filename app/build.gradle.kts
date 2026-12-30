@@ -36,17 +36,14 @@ android {
         
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        // 添加全局敏感配置
-        buildConfigField("String", "DEV_OPEN_ID", "\"${getLocalProperty("dev.open.id", "test_open_id")}\"")
     }
+    // 不生成 Java 编译期常量，避免增量构建时 Kotlin 网络客户端内联旧地址。
     buildTypes {
         debug {
             isMinifyEnabled = false
             // 从local.properties中读取开发环境API地址，默认为模拟器地址
-            buildConfigField("String", "API_BASE_URL", "\"${getLocalProperty("api.debug.url", "http://10.0.2.2:7080")}\"")
+            buildConfigField("String", "API_BASE_URL", "new String(\"${getLocalProperty("api.debug.url", "http://10.0.2.2:7080")}\")")
             buildConfigField("Boolean", "DEBUG_MODE", "true")
-            // 可以针对不同环境设置不同的敏感信息
-            buildConfigField("String", "ENV_OPEN_ID", "\"${getLocalProperty("dev.open.id", "debug_open_id")}\"")
         }
         release {
             isMinifyEnabled = false
@@ -55,10 +52,9 @@ android {
                 "proguard-rules.pro"
             )
             // 从local.properties中读取生产环境API地址
-            buildConfigField("String", "API_BASE_URL", "\"${getLocalProperty("api.release.url", "https://api.example.com")}\"")
+            buildConfigField("String", "API_BASE_URL", "new String(\"${getLocalProperty("api.release.url", "https://api.example.com")}\")")
             buildConfigField("Boolean", "DEBUG_MODE", "false")
             // 生产环境可以使用不同的配置
-            buildConfigField("String", "ENV_OPEN_ID", "\"${getLocalProperty("prod.open.id", "")}\"")
         }
         
         // 可选：创建一个测试环境构建类型

@@ -3,9 +3,9 @@ package com.wy.diary.data.repository
 import com.wy.diary.data.model.ApiResponse
 import java.security.MessageDigest
 
-internal fun accountKey(server: String, token: String): String {
-    require(token.isNotBlank()) { "请重新登录" }
-    return MessageDigest.getInstance("SHA-256").digest("$server\u0000$token".toByteArray())
+internal fun accountKey(server: String, identity: String): String {
+    require(identity.isNotBlank()) { "请重新登录" }
+    return MessageDigest.getInstance("SHA-256").digest("$server\u0000$identity".toByteArray())
         .joinToString("") { "%02x".format(it) }
 }
 

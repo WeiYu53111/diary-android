@@ -8,8 +8,7 @@ import androidx.room.withTransaction
 import com.google.gson.Gson
 import com.wy.diary.data.model.*
 import com.wy.diary.data.remote.RetrofitClient
-import com.wy.diary.data.repository.AppRepository
-import com.wy.diary.data.repository.accountKey
+import com.wy.diary.data.repository.*
 import com.wy.diary.util.toDiaryItem
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.*
@@ -34,32 +33,31 @@ class JournalStore @Inject constructor(
     val gson = Gson()
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    val accounts = context.userDataStore.data.map {
-        val token = it[stringPreferencesKey("user_token")].orEmpty()
-        if (it[booleanPreferencesKey("login")] == true && token.isNotBlank()) key(token) else ""
-    }.distinctUntilChanged()
+    private val profiles = context.userDataStore.profiles(RetrofitClient.BASE_URL)
+    val accounts = profiles.map { if (it.active) it.storageKey else "" }
+        .catch { error ->
+            // 后台调度遇到无法读取的身份时保持关闭，前台通过 owner() 报告错误。
+            if (error is java.io.IOException || error is IllegalStateException || error is IllegalArgumentException)
+                emit("") else throw error
+        }.distinctUntilChanged()
 
-    suspend fun token(): String {
-        check(app.getLoginStatus()) { "请先登录" }
-        return app.getToken().also { check(it.isNotBlank()) { "请先登录" } }
-    }
-    fun key(token: String) = accountKey(RetrofitClient.BASE_URL,token)
-    suspend fun owner() = key(token())
-    suspend fun verify(owner: String) { check(owner == owner()) { "账号已切换" } }
+    val bindingChanges = context.userDataStore.data
+    suspend fun hasCredential() = app.getToken().isNotEmpty()
+
+    suspend fun generation() = app.generation()
+    suspend fun session() = checkNotNull(app.session()) { "请在同步管理中配对设备" }
+
+    suspend fun owner() = app.localIdentity().also { check(it.isNotBlank()) { "请先打开本机空间" } }
+    suspend fun verify(owner: String) { check(owner == owner()) { "本机空间已切换" } }
 
     suspend fun importTarget(): Pair<String,Boolean> {
         if (app.getLoginStatus()) return owner() to false
-        return key(offlineKey()) to true
+        val profile = profiles.first()
+        return profile.storageKey to !profile.active
     }
 
-    private fun offlineKey() = com.wy.diary.BuildConfig.DEV_OPEN_ID.ifBlank { "local-only" }
-
-    suspend fun openImportedSpace() {
-        context.userDataStore.edit {
-            check(it[booleanPreferencesKey("login")] != true) { "账号已变化，请重新选择文件" }
-            it[stringPreferencesKey("user_token")] = offlineKey()
-            it[booleanPreferencesKey("login")] = true
-        }
+    suspend fun openOfflineSpace() {
+        context.userDataStore.edit { it.activateOffline(RetrofitClient.BASE_URL) }
     }
 
     val media = MediaRepository(this)
@@ -74,6 +72,8 @@ class JournalStore @Inject constructor(
         }
         return row.copy(imageUrls = paths).toDiaryItem().copy(
             pendingSync = entry.operation != null,
+            canDiscardLocal = entry.operation != null && entry.version == 0L && entry.sending == null &&
+                entry.problem == null,
             syncLabel = entry.problem ?: when {
                 entry.operation != null -> "等待同步"
                 paths.size < row.imageUrls.orEmpty().size -> "照片待下载"

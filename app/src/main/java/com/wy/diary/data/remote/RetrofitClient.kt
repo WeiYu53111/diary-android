@@ -9,7 +9,7 @@ import com.wy.diary.BuildConfig
 import java.util.concurrent.TimeUnit
 
 object RetrofitClient {
-    val BASE_URL = BuildConfig.API_BASE_URL
+    val BASE_URL: String = BuildConfig.API_BASE_URL
     const val IMAGE_API_PREFX = "/api/images/view"
     
     private val confirmationInterceptor = Interceptor { chain ->
@@ -24,6 +24,7 @@ object RetrofitClient {
     // AuthInterceptor 将通过 Hilt 注入
     fun getOkHttpClient(): OkHttpClient {
         return OkHttpClient.Builder()
+            .followRedirects(false)
             .connectTimeout(30, TimeUnit.SECONDS) // 连接超时
             .readTimeout(5, TimeUnit.MINUTES)     // 读取超时
             .writeTimeout(5, TimeUnit.MINUTES)    // 写入超时

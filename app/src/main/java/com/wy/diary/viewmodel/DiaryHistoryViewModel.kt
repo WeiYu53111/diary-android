@@ -45,7 +45,7 @@ class DiaryHistoryViewModel @Inject constructor(
     fun refreshData() = store.request()
 
     fun deleteDiary(diary: DiaryItem) {
-        if (diary.pendingSync) return
+        if (diary.pendingSync && !diary.canDiscardLocal) return
         val account = owner
         viewModelScope.launch {
             try { store.delete(account,diary.diaryId) }

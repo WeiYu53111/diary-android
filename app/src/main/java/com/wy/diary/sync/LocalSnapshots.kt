@@ -5,6 +5,8 @@ import android.net.Uri
 import androidx.room.withTransaction
 import androidx.work.*
 import com.wy.diary.DiaryApplication
+import com.wy.diary.data.repository.AppRepositoryLocalImpl
+import com.wy.diary.data.repository.ServerBinding
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -25,7 +27,7 @@ data class LocalSnapshot(val owner: String,val id: String,val time: Long,val rea
     fun day(): LocalDate = Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()).toLocalDate()
 }
 
-internal data class Manifest(val info: LocalSnapshot,val schema: Int,val dataHash: String,val objects: Map<String,String>)
+internal data class Manifest(val info: LocalSnapshot,val schema: Int,val dataHash: String,val objects: Map<String,String>,val generation: String? = null)
 
 @Singleton
 class LocalSnapshots @Inject constructor(private val store: JournalStore,private val sync: JournalSync) {
@@ -148,7 +150,7 @@ class LocalSnapshots @Inject constructor(private val store: JournalStore,private
             }
             val info = LocalSnapshot(owner,id,System.currentTimeMillis(),reason,diaries,todos,drafts,
                 objects.size,names.size - objects.size)
-            val result = Manifest(info,2,digest,objects)
+            val result = Manifest(info,2,digest,objects,store.generation())
             val index = File(temp,"index.json")
             index.durableText(gson.toJson(result))
             check(gson.fromJson(index.readText(),Manifest::class.java) == result)
@@ -186,6 +188,47 @@ class LocalSnapshots @Inject constructor(private val store: JournalStore,private
         }
     }
 
+    internal suspend fun detach(owner: String,app: AppRepositoryLocalImpl,prior: ServerBinding) {
+        lock.withLock {
+            sync.local {
+                check(app.binding() == prior) { "服务器已变化" }
+                val snapshot = capture(owner,"解绑前保护")
+                sync.pause(owner)
+                store.database.withTransaction {
+                    val db = store.database.openHelper.writableDatabase
+                    check(SnapshotRows.write(db,owner,null) == snapshot.dataHash) { "本机有新修改，请重试" }
+                    resetRemoteState(db,owner)
+                }
+                app.clearBinding(prior)
+                sync.resetSuccess(owner)
+            }
+        }
+    }
+
+    internal suspend fun confirmMerge(plan: MergePreview) {
+        lock.withLock {
+            sync.local {
+                val session = store.session()
+                val owner = plan.owner
+                check(sync.isPaused(owner) && store.generation() == plan.generation &&
+                    session.server == plan.server && session.remoteOwner == plan.account) { "绑定已变化，请重新预览" }
+                val before = capture(owner,"合并前保护")
+                check(before.dataHash == plan.fingerprint) { "本机内容已变化，请重新预览" }
+                store.database.withTransaction {
+                    val sql = store.database.openHelper.writableDatabase
+                    check(SnapshotRows.write(sql,owner,null) == plan.fingerprint) { "本机内容已变化，请重新预览" }
+                    // 首次上传前按 ID 对账，已冻结的请求仍按原幂等键处理。
+                    for (table in listOf("JournalEntry","LocalTodo")) {
+                        sql.execSQL("""UPDATE $table SET operation='import:'||lower(hex(randomblob(16)))
+                            WHERE owner=? AND version=0 AND operation IS NOT NULL
+                            AND sending IS NULL AND problem IS NULL""",arrayOf(owner))
+                    }
+                }
+                sync.resume(owner)
+            }
+        }
+    }
+
     fun extraDrafts(owner: String) = store.dao.extraDrafts(owner)
 
     internal suspend fun importArchive(preview: ImportPreview,replace: Boolean) = withContext(Dispatchers.IO) {
@@ -218,7 +261,7 @@ class LocalSnapshots @Inject constructor(private val store: JournalStore,private
                     }
                     throw e
                 }
-                if (guest) store.openImportedSpace()
+                if (guest) store.openOfflineSpace()
                 sync.resetSuccess(owner)
                 changes.value++
             }
@@ -267,6 +310,8 @@ class LocalSnapshots @Inject constructor(private val store: JournalStore,private
                     }
                 }
                 store.verify(owner)
+                val differentServer = data != null && data.generation != store.generation()
+                if (differentServer) sync.pause(owner)
                 suspend fun load(db: AppDatabase) {
                     db.withTransaction {
                         val sql = db.openHelper.writableDatabase
@@ -274,6 +319,7 @@ class LocalSnapshots @Inject constructor(private val store: JournalStore,private
                             "备份期间本机内容有变化，已停止恢复"
                         }
                         if (data != null) SnapshotRows.restore(sql,owner,File(folder(data.info),"rows.jsonl"))
+                        if (differentServer) resetRemoteState(sql,owner)
                     }
                 }
                 if (broken) store.protection.rebuild { load(it) } else load(store.database)

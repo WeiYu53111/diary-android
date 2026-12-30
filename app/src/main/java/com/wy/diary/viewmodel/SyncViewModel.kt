@@ -3,6 +3,8 @@ package com.wy.diary.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.wy.diary.sync.*
+import com.wy.diary.data.model.LoginUiState
+import com.wy.diary.data.repository.AppRepositoryLocalImpl
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -13,7 +15,85 @@ data class ReviewState(val busy: Boolean = false,val comparison: Comparison? = n
 
 @HiltViewModel
 class SyncViewModel @Inject constructor(private val center: SyncCenter, private val backups: LocalSnapshots,
-    private val importer: ArchiveImport) : ViewModel() {
+    private val importer: ArchiveImport, private val app: AppRepositoryLocalImpl, private val transfer: ServerTransfer) : ViewModel() {
+    val pairing = MutableStateFlow(LoginUiState())
+    val paired = MutableStateFlow(false)
+    val serverMismatch = MutableStateFlow(false)
+
+    internal val binding = MutableStateFlow<com.wy.diary.data.repository.ServerBinding?>(null)
+    val merging = MutableStateFlow<MergePreview?>(null)
+    val transferBusy = MutableStateFlow(false)
+    val transferMessage = MutableStateFlow("")
+
+    private suspend fun reloadServer() {
+        binding.value = app.binding()
+        serverMismatch.value = app.serverMismatch()
+        paired.value = app.getToken().isNotEmpty()
+    }
+
+    fun refreshConnection() {
+        viewModelScope.launch {
+            try { reloadServer() }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { pairing.value = LoginUiState(error = "无法读取本机授权") }
+        }
+    }
+
+    fun pair(code: String,address: String) {
+        if (pairing.value.isLoading || transferBusy.value) return
+        viewModelScope.launch {
+            pairing.value = LoginUiState(isLoading = true)
+            transferMessage.value = ""
+            merging.value = null
+            try {
+                transfer.pair(code,address)
+                reloadServer()
+                pairing.value = LoginUiState(isLoginSuccess = true)
+                if (!center.paused(owner.value)) center.refresh()
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { pairing.value = LoginUiState(error = pairingError(e)) }
+        }
+    }
+
+    private fun serverAction(block: suspend () -> String) {
+        if (transferBusy.value || pairing.value.isLoading) return
+        transferBusy.value = true
+        transferMessage.value = ""
+        viewModelScope.launch {
+            try { transferMessage.value = block() }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                merging.value = null
+                transferMessage.value = when {
+                    e is HttpException && e.code() == 401 -> "设备授权已失效，请重新配对"
+                    e is IllegalStateException && e.message?.firstOrNull()?.let { it in '一'..'龥' } == true -> e.message.orEmpty()
+                    else -> "未能完成操作，请检查网络、原图和可用空间后重试"
+                }
+            } finally {
+                transferBusy.value = false
+                refreshConnection()
+            }
+        }
+    }
+
+    fun disconnect() = serverAction {
+        merging.value = null
+        pairing.value = LoginUiState()
+        if (transfer.disconnect()) "本机已解绑，旧服务器上的设备授权已撤销。可连接新的服务器。"
+        else "本机已解绑。未能确认旧授权已撤销，请在原服务器用 device.py 核对并撤销。"
+    }
+
+    fun previewMerge() = serverAction {
+        merging.value = transfer.preview()
+        ""
+    }
+
+    fun confirmMerge(plan: MergePreview) = serverAction {
+        transfer.confirm(plan)
+        merging.value = null
+        "已启用同步。内容不同的记录请在「需要处理」中比较。"
+    }
+
     val preview = MutableStateFlow<ImportPreview?>(null)
     val importing = MutableStateFlow(false)
     val importError = MutableStateFlow<String?>(null)
@@ -115,7 +195,6 @@ class SyncViewModel @Inject constructor(private val center: SyncCenter, private 
     }.catch { emit(emptyList()) }.stateIn(viewModelScope,SharingStarted.WhileSubscribed(0,0),emptyList())
 
     fun paused(account: String) = center.paused(account)
-    fun resume(account: String) { if (account == owner.value) center.resume(account) }
     fun retry() = center.refresh()
     fun clear() {
         work?.cancel()

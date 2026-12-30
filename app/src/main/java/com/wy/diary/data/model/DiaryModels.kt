@@ -92,7 +92,8 @@ data class DiaryItem(
     val createTimeFormatted: String,
     val address: String?,
     val syncLabel: String? = null,
-    val pendingSync: Boolean = false
+    val pendingSync: Boolean = false,
+    val canDiscardLocal: Boolean = false
 ): Parcelable
 
 // 用户信息数据模型

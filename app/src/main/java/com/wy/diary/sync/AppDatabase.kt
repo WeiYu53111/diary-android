@@ -20,8 +20,15 @@ data class JournalCursor(@PrimaryKey val owner: String, val epoch: String, val s
 @Entity(primaryKeys = ["owner", "name"])
 data class JournalPhoto(val owner: String, val name: String, val diary: String, val downloaded: Boolean)
 
+data class LocalCounts(val diaries: Int, val todos: Int, val drafts: Int)
+
 @Dao
 interface JournalDao {
+    @Query("""SELECT (SELECT COUNT(*) FROM JournalEntry WHERE owner=:owner) AS diaries,
+        (SELECT COUNT(*) FROM LocalTodo WHERE owner=:owner AND deleted=0) AS todos,
+        (SELECT COUNT(*) FROM JournalDraft WHERE owner=:owner) AS drafts""")
+    fun localCounts(owner: String): Flow<LocalCounts>
+
     @Query("SELECT * FROM JournalDraft WHERE owner=:owner AND slot LIKE 'zip:%'")
     fun extraDrafts(owner: String): Flow<List<JournalDraft>>
 

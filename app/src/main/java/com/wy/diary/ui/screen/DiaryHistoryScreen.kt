@@ -31,7 +31,7 @@ fun DiaryHistoryScreen(
     onDeleteClick: (DiaryItem) -> Unit,
     onImageClick: (List<String>, Int) -> Unit,
     onWriteClick: () -> Unit,
-    onBackupClick: () -> Unit,
+    onSettings: () -> Unit,
     onNavigateToTodo: () -> Unit,
     onSync: () -> Unit = {}
 ) = JournalTheme { dark ->
@@ -57,11 +57,7 @@ fun DiaryHistoryScreen(
                 Spacer(Modifier.width(9.dp))
                 Text("日记回顾", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                 IconButton(onClick = onSync) { Icon(Icons.Outlined.Sync, "同步管理") }
-                TextButton(onClick = onBackupClick) {
-                    Icon(Icons.Outlined.Backup, null, Modifier.size(19.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("备份")
-                }
+                IconButton(onClick = onSettings) { Icon(Icons.Outlined.Settings, "设置") }
             }
             if (uiState.syncMessage.isNotBlank()) {
                 TextButton(onClick = onSync) { Text(uiState.syncMessage) }

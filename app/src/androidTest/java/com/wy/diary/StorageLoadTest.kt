@@ -41,6 +41,8 @@ class StorageLoadTest {
                         plannedDate = if (index % 2 == 0) today else "2026-12-31")
                     db.todos().put(LocalTodo.from(owner,item))
                 }
+                db.todos().put(LocalTodo.from(owner,TodoItem("removed","已删除",createTime = "",updateTime = "")).copy(deleted = true))
+                dao.put(JournalDraft("second","","private"))
                 dao.put(JournalDraft(owner,"","keep"))
                 dao.put(JournalEntry("second","00000","2026-01-01","00000","private"))
             }
@@ -54,6 +56,8 @@ class StorageLoadTest {
             assertEquals("interrupt",failed.exceptionOrNull()?.message)
             db.close()
             db = open()
+            assertEquals(LocalCounts(10000,5000,1),db.journal().localCounts(owner).first())
+            assertEquals(LocalCounts(1,0,1),db.journal().localCounts("second").first())
             val start = SystemClock.elapsedRealtime()
             val rows = db.journal().observe(owner,20).first()
             val elapsed = SystemClock.elapsedRealtime() - start

@@ -143,6 +143,11 @@ class SyncViewModel @Inject constructor(private val center: SyncCenter, private 
     val autoBackupFailure = backups.failedOwner
     val damaged = backups.damaged
     val owner = backups.accounts.stateIn(viewModelScope,SharingStarted.Eagerly,"")
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val localCounts = owner.flatMapLatest { account ->
+        if (account.isEmpty() || damaged.value) flowOf(null) else center.localCounts(account)
+    }.catch { emit(null) }.stateIn(viewModelScope,SharingStarted.WhileSubscribed(0,0),null)
+
     val snapshotList = combine(owner,backups.changes) { account,_ ->
         if (account.isEmpty()) emptyList() else backups.list(account)
     }.stateIn(viewModelScope,SharingStarted.WhileSubscribed(0,0),emptyList())

@@ -126,6 +126,7 @@ private fun AgendaContent(
                             style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Serif)
                         FilterChip(s.important, { vm?.filter(s.view, s.query, !s.important) }, { Text("重要") })
                         IconButton({ searching = true }) { Icon(Icons.Default.Search, "搜索") }
+                        SettingsButton()
                         IconButton({ vm?.refresh() }) { Icon(Icons.Default.Refresh, "刷新") }
                     }
                 }

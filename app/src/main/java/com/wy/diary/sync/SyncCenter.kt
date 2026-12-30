@@ -42,6 +42,7 @@ internal fun Comparison.validate(current: Comparison,choice: Decision) {
 class SyncCenter @Inject constructor(private val store: JournalStore,private val sync: JournalSync) {
     private val db get() = store.database
     private val dao get() = store.dao
+    fun localCounts(owner: String) = dao.localCounts(owner)
     val wifi get() = sync.wifiOnly
     fun wifiOnly(value: Boolean) = sync.wifi(value)
     fun paused(owner: String) = sync.isPaused(owner)

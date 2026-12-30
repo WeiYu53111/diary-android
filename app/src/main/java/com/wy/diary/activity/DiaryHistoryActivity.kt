@@ -59,7 +59,7 @@ class DiaryHistoryActivity : ComponentActivity() {
                         onDeleteClick = { diary -> viewModel.deleteDiary(diary) },
                         onImageClick = { imageUrls, clickedIndex -> navigateToImagePreview(imageUrls, clickedIndex) },
                         onWriteClick = { navigateToWriteDiary() },
-                        onBackupClick = { navigateToDataBackup() },
+                        onSettings = { navigateToSettings() },
                         onNavigateToTodo = { navigateToTodoPage() }
                     )
                 }
@@ -107,12 +107,12 @@ class DiaryHistoryActivity : ComponentActivity() {
         )
     }
     
-    private val backupLauncher = registerForActivityResult(
+    private val settingsLauncher = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
     ) { if (it.resultCode == RESULT_OK) viewModel.refreshData() }
 
-    private fun navigateToDataBackup() {
-        backupLauncher.launch(Intent(this, DataBackupActivity::class.java))
+    private fun navigateToSettings() {
+        settingsLauncher.launch(Intent(this, SettingsActivity::class.java))
     }
 
     private fun navigateToTodoPage() {

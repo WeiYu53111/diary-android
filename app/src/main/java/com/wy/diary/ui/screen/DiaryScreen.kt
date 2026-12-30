@@ -85,6 +85,7 @@ fun DiaryScreen(
                         Spacer(Modifier.width(9.dp))
                         Text(if (uiState.editing) "编辑日记" else "今日日记", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.weight(1f))
+                        SettingsButton()
                         IconToggleButton(checked = ruled, onCheckedChange = { ruled = it }) {
                             Icon(if (ruled) Icons.Outlined.Subject else Icons.Outlined.CropSquare,
                                 if (ruled) "隐藏横线" else "显示横线")
